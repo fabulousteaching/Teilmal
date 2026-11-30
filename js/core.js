@@ -57,7 +57,7 @@ const DEFAULT_SETTINGS = {
   sound: true,
   theme: 'auto',
 };
-const emptyProg = () => ({ v: 1, q: 0, f: {}, days: {}, best: {}, base: {}, time: 0, at: 0, coins: { c: 0, p: 0, earned: 0, spent: 0 } });
+const emptyProg = () => ({ v: 1, q: 0, f: {}, days: {}, best: {}, base: {}, rl: {}, ra: [], time: 0, at: 0, coins: { c: 0, p: 0, earned: 0, spent: 0 } });
 let db = { settings: structuredClone(DEFAULT_SETTINGS), prog: emptyProg() };
 
 function cleanProg(p) {
@@ -72,15 +72,22 @@ function cleanProg(p) {
     const n = (x) => (Number.isFinite(+x) && +x > 0 ? +x : 0);
     out.coins = { c: Math.floor(n(p.coins.c)), p: n(p.coins.p), earned: Math.floor(n(p.coins.earned)), spent: Math.floor(n(p.coins.spent)) };
   }
-  // letzte automatische Münzensperre (leichte Reihen) – die Lehrperson sieht sie in der Übersicht
+  // letzte automatische Reihensperre – die Lehrperson sieht sie in der Übersicht
   if (p.lock && typeof p.lock === 'object' && Number.isFinite(+p.lock.at) && +p.lock.at > 0) {
     const L = p.lock;
     out.lock = {
       at: +L.at, day: typeof L.day === 'string' && /^\d{4}-\d\d-\d\d$/.test(L.day) ? L.day : '',
       n: Math.max(1, Math.floor(+L.n || 1)), cnt: Math.max(1, Math.floor(+L.cnt || 1)),
       rows: Array.isArray(L.rows) ? L.rows.map(Number).filter((r) => Number.isInteger(r) && r > 0 && r <= 20).slice(0, 20) : [],
+      ...(Number.isFinite(+L.until) && +L.until > 0 ? { until: +L.until } : {}),
     };
   }
+  // Reihensperren (rl: Reihe → { at, until }) und die letzten Übungsantworten (ra), aus denen sie entstehen
+  if (p.rl && typeof p.rl === 'object') Object.entries(p.rl).forEach(([r, l]) => {
+    if ([1, 2, 5, 10, 20].includes(+r) && l && Number.isFinite(+l.at) && Number.isFinite(+l.until) && +l.until > Date.now()) out.rl[r] = { at: +l.at, until: +l.until };
+  });
+  if (Array.isArray(p.ra)) out.ra = p.ra.filter((x) => x && Number.isFinite(+x.t) && Array.isArray(x.r)).slice(-40)
+    .map((x) => ({ t: +x.t, r: x.r.map(Number).filter((r) => [1, 2, 5, 10, 20].includes(r)).slice(0, 5) }));
   // übliches Tempo des Kindes je Übung bzw. Spiel (für «dauert länger als sonst»)
   if (p.base && typeof p.base === 'object') Object.entries(p.base).slice(0, 80).forEach(([k, v]) => {
     if (/^[a-z]{1,4}:?[a-z0-9-]{0,24}$/.test(k) && v && Number.isFinite(+v.ms) && +v.ms > 0) out.base[k] = { ms: Math.round(clamp(+v.ms, 300, 30000)), n: Math.max(0, Math.floor(+v.n || 0)) };

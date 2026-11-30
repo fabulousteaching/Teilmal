@@ -140,7 +140,8 @@ function submitInput(v) {
   const ms = performance.now() - t.shownAt;
   const before = statOf(t.key) ? { ...statOf(t.key) } : null;
   const ok = recordAnswer(t, v, ms, db.prog, `m:${ex.mode}`);
-  if (ok) earnPoints(pointsFor(before, ms, true), $('#tcard'));
+  coinNoteAnswer(t);
+  if (ok) earnPoints(pointsFor(before, ms, true), $('#tcard'), t);
   const card = $('#tcard'), fb = $('#fb');
   if (ok) {
     ex.right++;
@@ -206,7 +207,8 @@ function exChoose(btn) {
   const ms = performance.now() - t.shownAt;
   const before = statOf(t.key) ? { ...statOf(t.key) } : null;
   const ok = recordAnswer(t, v, ms, db.prog, `m:${ex.mode}`);
-  if (ok) earnPoints(pointsFor(before, ms, true, 0.75), $('#tcard')); // Auswählen ist leichter
+  coinNoteAnswer(t);
+  if (ok) earnPoints(pointsFor(before, ms, true, 0.75), $('#tcard'), t); // Auswählen ist leichter
   ex.phase = 'done';
   $$('.choice').forEach((b) => { b.disabled = true; if (Number(b.dataset.v) === t.answer) b.classList.add('right'); });
   $('#slot .slot-val').textContent = t.answer;
@@ -295,7 +297,7 @@ function renderReihenStart() {
       <h2>Welche Reihe?</h2>
       <div class="reihen">${ps.reihen.map((r) => `<button type="button" class="reihe r${r}" data-action="reihe-pick" data-r="${r}" aria-pressed="${ex.reihe === r}"><b>${r}</b><small>er</small></button>`).join('')}</div>
       <p class="hint">Vorgeschlagen ist die Reihe, die dir am meisten Mühe macht. Zuerst gehst du die Treppe hinauf (1 ${SIGN()} ${ex.reihe}, 2 ${SIGN()} ${ex.reihe} …), dann wieder hinunter (10 ${SIGN()} ${ex.reihe}, 9 ${SIGN()} ${ex.reihe} …). Für jede Stufe hast du 3 Versuche.</p>
-      ${(() => { if (typeof coinLock !== 'function') return ''; const L = coinLock([ex.reihe], true); return L.locked ? `<p class="coin-lock-note">🔒 ${esc(coinLockText(L))}</p>` : ''; })()}
+      ${(() => { if (typeof coinLock !== 'function') return ''; const L = coinLock([ex.reihe]); return L.locked ? `<p class="coin-lock-note">🔒 ${esc(coinLockText(L))}</p>` : ''; })()}
       <button class="btn primary big" data-action="reihe-go">${icon('play')} Los</button>
     </div>
   </section>`;
@@ -351,10 +353,11 @@ function reiheAnswer(v) {
   // Die Treppe ist leichter als freies Rechnen (immer ± die Reihe): fürs Gedächtnis zählen nur Fehler
   // beim ersten Versuch; Punkte gibt es nur, wenn es auf Anhieb stimmt.
   if (first && !ok) recordAnswer(t, v, ms, db.prog, `m:${ex.mode}`);
+  if (first) coinNoteAnswer(t);
   const st = $(`.stair[data-a="${t.a}"]`);
   const card = $('#tcard');
   if (ok) {
-    if (first) { ex.right++; earnPoints(pointsFor(before, ms, true, 0.5), card); }
+    if (first) { ex.right++; earnPoints(pointsFor(before, ms, true, 0.5), card, t); }
     sfx.jump();
     pad.active = false;
     card?.classList.add('good');

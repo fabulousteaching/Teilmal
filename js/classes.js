@@ -82,6 +82,8 @@ function mergeProg(a, b) {
   const act = (c) => (c ? c.earned + c.spent + c.p / 100 : -1);
   if (act(A.coins) > act(B.coins)) out.coins = { ...A.coins };
   if ((A.lock?.at || 0) > (B.lock?.at || 0)) out.lock = { ...A.lock };
+  Object.entries(A.rl || {}).forEach(([r, l]) => { const o = B.rl?.[r]; if (!o || l.at > o.at) out.rl[r] = { ...l }; });
+  if ((A.ra?.[A.ra.length - 1]?.t || 0) > (B.ra?.[B.ra.length - 1]?.t || 0)) out.ra = A.ra.map((x) => ({ ...x }));
   return out;
 }
 
@@ -412,7 +414,10 @@ function cleanClassSettings(s) {
   const lock = cleanLock(o.lock);
   const kidLock = {};
   if (o.kidLock && typeof o.kidLock === 'object') Object.entries(o.kidLock).slice(0, 200).forEach(([u, l]) => { const v = cleanLock(l); if (v && /^[a-z]+[0-9]{2,4}$/.test(u)) kidLock[u] = v; });
-  return { big, reihen: reihen.length ? reihen : [...reihenFor(big)], ops, choose: o.choose !== false, roundLen, ...(vbSkip.length ? { vbSkip } : {}), ...(lock ? { lock } : {}), ...(Object.keys(kidLock).length ? { kidLock } : {}) };
+  // autoFree = { Benutzername: Zeitpunkt }: automatische Reihensperren, die vorher entstanden sind, hat die Lehrperson aufgehoben
+  const autoFree = {};
+  if (o.autoFree && typeof o.autoFree === 'object') Object.entries(o.autoFree).slice(0, 200).forEach(([u, t]) => { if (/^[a-z]+[0-9]{2,4}$/.test(u) && Number.isFinite(+t) && +t > 0) autoFree[u] = +t; });
+  return { big, reihen: reihen.length ? reihen : [...reihenFor(big)], ops, choose: o.choose !== false, roundLen, ...(vbSkip.length ? { vbSkip } : {}), ...(lock ? { lock } : {}), ...(Object.keys(kidLock).length ? { kidLock } : {}), ...(Object.keys(autoFree).length ? { autoFree } : {}) };
 }
 
 async function loadClasses() {
@@ -1379,19 +1384,38 @@ function classMulKeys(c) {
   return keys;
 }
 
-/* ---------- Münzensperren (automatisch: nur leichte Reihen geübt; von Hand: durch die Lehrperson) ---------- */
+/* ---------- Münzensperren (automatisch: Reihensperre für 1er/2er/5er/10er/20er; von Hand: durch die Lehrperson) ---------- */
 const LOCK_RECENT = 7 * 864e5;
 const autoLockOf = (p) => (p?.lock && Date.now() - p.lock.at < LOCK_RECENT ? p.lock : null);
+/** Gerade aktive Reihensperre eines Kindes (aus seinem Übungsstand), ohne die, die die Lehrperson aufgehoben hat */
+function autoActiveOf(c, r) {
+  const free = +(c?.settings?.autoFree?.[r.st.username] || 0), now = Date.now();
+  const act = Object.entries(r.p?.rl || {}).filter(([, l]) => l && l.until > now && l.at > free);
+  return act.length ? { rows: act.map(([x]) => +x).sort((x, y) => x - y), until: Math.max(...act.map(([, l]) => l.until)) } : null;
+}
+/** Lehrperson hebt die automatischen Reihensperren eines Kindes auf (gilt ab der nächsten Antwort bzw. beim nächsten Abgleich) */
+function autoUnlock(sid) {
+  const c = currentClass(), st = studentsOf(c?.id).find((x) => x.id === sid);
+  if (!c || !st) return;
+  c.settings = c.settings || {};
+  c.settings.autoFree = { ...(c.settings.autoFree || {}), [st.username]: Date.now() };
+  saveClassSettingsSoon(c, true);
+  toast(`🔓 Reihensperre von ${kidName(st)} aufgehoben – es gibt wieder Münzen.`);
+  if (ui.view === 'class') render();
+}
 const teacherLockOf = (cid, sid) => { const l = klass.locks[cid]?.map?.[sid]; return l && (l.until == null || Date.parse(l.until) > Date.now()) ? l : null; };
 const lockRowsTxt = (rows) => (rows?.length ? rows.map((r) => `${r}er`).join(', ') : 'leichte Reihen');
 function autoLockTxt(a) {
   const t = new Date(a.at).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
-  return `nur ${lockRowsTxt(a.rows)} geübt · ${fmtDay(a.at)} ${t} · ${a.n} ${a.n === 1 ? 'Antwort' : 'Antworten'} ohne Münzen${a.cnt > 1 ? ` · schon an ${a.cnt} Tagen` : ''}`;
+  return `${lockRowsTxt(a.rows)} ganz oft hintereinander geübt · ${fmtDay(a.at)} ${t} · ${a.n} ${a.n === 1 ? 'Antwort' : 'Antworten'} ohne Münzen${a.cnt > 1 ? ` · schon an ${a.cnt} Tagen` : ''}`;
 }
+const autoActiveTxt = (x) => `${lockRowsTxt(x.rows)}: keine Münzen bis ${new Date(x.until).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })} Uhr`;
+const autoUnlockBtn = (sid) => `<button class="btn small secondary" data-action="auto-unlock" data-id="${sid}">🔓 Reihensperre aufheben</button>`;
 function lockChipHTML(cid, r) {
-  const t = teacherLockOf(cid, r.st.id), a = autoLockOf(r.p);
+  const t = teacherLockOf(cid, r.st.id), act = autoActiveOf(classById(cid), r), a = autoLockOf(r.p);
   return (t ? `<span class="lock-chip man" title="Von dir gesperrt – ${esc(coinLockUntilText(t.until))}">🔒 gesperrt</span>` : '')
-    + (a ? `<span class="lock-chip auto" title="Automatische Münzensperre: ${esc(autoLockTxt(a))}">🔒 ${fmtDay(a.at)}</span>` : '');
+    + (act ? `<span class="lock-chip auto" title="Reihensperre: ${esc(autoActiveTxt(act))}">🔒 ${act.rows.map((x) => `${x}er`).join(', ')}</span>`
+      : a ? `<span class="lock-chip auto old" title="Reihensperre (abgelaufen): ${esc(autoLockTxt(a))}">${fmtDay(a.at)}</span>` : '');
 }
 const LOCK_DURS = [['day', 'Heute'], ['3', '3 Tage'], ['7', '1 Woche'], ['0', 'Bis ich sie aufhebe']];
 function lockMenuHTML(sid, label = 'Münzen sperren') {
@@ -1407,18 +1431,22 @@ function lockCtlHTML(cid, sid) {
 }
 function coinLockPanelHTML(c, rows) {
   const L = klass.locks[c.id] || {};
-  const auto = rows.filter((r) => autoLockOf(r.p)).sort((x, y) => y.p.lock.at - x.p.lock.at);
+  const active = rows.filter((r) => autoActiveOf(c, r));
+  const auto = rows.filter((r) => autoLockOf(r.p) && !autoActiveOf(c, r)).sort((x, y) => y.p.lock.at - x.p.lock.at);
   const man = rows.filter((r) => teacherLockOf(c.id, r.st.id));
   const name = (r) => `<button class="link-btn kid-link" data-action="stats-kid" data-id="${r.st.id}">${kidWordImg(r.st.username, 'kid-mini')}${esc(kidName(r.st))}</button>`;
   return `<div class="panel lock-panel" id="lock-panel">
-    <div class="stats-head"><h2>🔒 Münzensperren</h2>${auto.length || man.length ? `<span class="pill ${auto.length ? 'mid' : ''}">${auto.length + man.length}</span>` : ''}</div>
-    <p class="hint">Kinder, die nur Reihen üben, die sie schon sicher können (1er, 2er und 10er zählen immer dazu), üben automatisch ohne Münzen weiter.
-      Du kannst einem Kind die Münzen auch selbst sperren: Üben und Spielen geht weiter, es gibt nur keine neuen Münzen.</p>
+    <div class="stats-head"><h2>🔒 Münzensperren</h2>${active.length || man.length ? `<span class="pill ${active.length ? 'mid' : ''}">${active.length + man.length}</span>` : ''}</div>
+    <p class="hint">Reihensperre: Übt ein Kind die 1er-, 2er-, 5er-, 10er- oder 20er-Reihe ganz oft hintereinander (35 der letzten 40 Antworten innert 15 Minuten),
+      gibt es für diese Reihe 30 Minuten lang keine Münzen. Üben geht weiter, andere Reihen bringen weiter Münzen; die Sperre hebt sich von selbst auf – oder du hebst sie hier früher auf.
+      Du kannst einem Kind die Münzen auch selbst ganz sperren: Üben und Spielen geht weiter, es gibt nur keine neuen Münzen.</p>
     <div class="lock-cols">
-      <div><h3>Automatisch gesperrt <small class="muted">(letzte 7 Tage)</small></h3>
-        ${auto.length ? `<ul class="lock-list">${auto.map((r) => `<li><span class="lock-who">${name(r)}<span class="lock-chip auto">auto</span></span>
-          <small class="lock-why">${esc(autoLockTxt(r.p.lock))}</small>${teacherLockOf(c.id, r.st.id) || L.missing ? '' : `<span class="lock-act" title="Alle Münzen sperren, nicht nur für leichte Reihen">${lockMenuHTML(r.st.id, 'Ganz sperren')}</span>`}</li>`).join('')}</ul>`
-          : '<p class="empty small">Niemand – gut so!</p>'}</div>
+      <div><h3>Reihensperre aktiv</h3>
+        ${active.length ? `<ul class="lock-list">${active.map((r) => `<li><span class="lock-who">${name(r)}<span class="lock-chip auto">auto</span></span>
+          <small class="lock-why">${esc(autoActiveTxt(autoActiveOf(c, r)))}</small><span class="lock-act">${autoUnlockBtn(r.st.id)}</span></li>`).join('')}</ul>`
+          : '<p class="empty small">Im Moment niemand.</p>'}
+        ${auto.length ? `<h3 class="lock-sub">Kürzlich <small class="muted">(letzte 7 Tage, schon wieder frei)</small></h3><ul class="lock-list">${auto.map((r) => `<li><span class="lock-who">${name(r)}</span>
+          <small class="lock-why">${esc(autoLockTxt(r.p.lock))}</small>${teacherLockOf(c.id, r.st.id) || L.missing ? '' : `<span class="lock-act" title="Alle Münzen sperren, nicht nur für eine Reihe">${lockMenuHTML(r.st.id, 'Ganz sperren')}</span>`}</li>`).join('')}</ul>` : ''}</div>
       <div><h3>Von dir gesperrt</h3>
         ${L.missing ? '<p class="banner">Für eigene Münzensperren bitte <b>supabase/avatar.sql</b> in Supabase noch einmal ausführen.</p>'
           : L.error ? `<p class="banner bad">${esc(L.error)}</p>`
@@ -1476,7 +1504,8 @@ function classOverviewHTML(c, kids) {
         <div class="row"><button class="btn small primary" data-action="sheet-kid" data-id="${sel.st.id}">${icon('print')} Übungsblatt</button><button class="icon-btn subtle" data-action="stats-kid" data-id="" aria-label="Schliessen">${icon('x')}</button></div></div>
       ${sel.all?.n ? statTilesHTML(sel.sum, total) : '<p class="empty">Noch nicht geübt.</p>'}
       ${p.coins?.earned ? `<p class="small kd-coins">${COIN_SVG}<span><b>${p.coins.c}</b> ${p.coins.c === 1 ? 'Münze' : 'Münzen'} · ${p.coins.earned} verdient · ${p.coins.spent} für Spiele ausgegeben</span></p>` : ''}
-      <div class="kd-lock">${autoLockOf(p) ? `<p class="small"><span class="lock-chip auto">🔒 auto</span> Automatische Münzensperre: ${esc(autoLockTxt(p.lock))}</p>` : ''}
+      <div class="kd-lock">${(() => { const act = autoActiveOf(c, sel); return act ? `<p class="small"><span class="lock-chip auto">🔒 auto</span> Reihensperre: ${esc(autoActiveTxt(act))} ${autoUnlockBtn(sel.st.id)}</p>`
+        : autoLockOf(p) ? `<p class="small muted">Letzte Reihensperre: ${esc(autoLockTxt(p.lock))}</p>` : ''; })()}
         <div class="row">${lockCtlHTML(c.id, sel.st.id)}</div></div>
       <div class="kd-grid">
         <div><h3>Einmaleins-Tafel</h3>${tafelHTML(p, { mode: 'mul', id: 'kid', big: c.settings.big })}${legendHTML()}</div>
@@ -1667,6 +1696,7 @@ const classActions = {
   'stats-refresh': () => { klass.progress[ui.classId] = null; render(); refreshStats(); },
   'coin-lock': (el) => setCoinLock(el.dataset.form ? $('#lock-kid')?.value : el.dataset.id, true, el.dataset.form ? $('#lock-dur')?.value : el.dataset.dur),
   'coin-unlock': (el) => setCoinLock(el.dataset.id, false),
+  'auto-unlock': (el) => autoUnlock(el.dataset.id),
   'stats-kid': (el) => { klass.kidDetail = klass.kidDetail === el.dataset.id ? '' : el.dataset.id; render(); if (klass.kidDetail) $('#kid-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
   'sheet-kid': (el) => previewKidSheet(el.dataset.id),
   'sheet-kid-pdf': (el) => downloadKidSheet(el.dataset.id),

@@ -1448,6 +1448,9 @@ td.hard-chips { display: table-cell; }
 .lock-chip { display: inline-flex; align-items: center; gap: .2rem; margin-left: .3rem; padding: .08rem .45rem; border-radius: 99px; font-size: .74rem; font-weight: 700; white-space: nowrap; vertical-align: middle; }
 .lock-chip.auto { background: var(--sun-wash); color: #7a5200; }
 .lock-chip.man { background: var(--red-wash); color: var(--red-ink); }
+.lock-chip.auto.old { background: var(--sunken); color: var(--ink-3); font-weight: 600; }
+.lock-cols h3.lock-sub { margin-top: .9rem; font-size: .9rem; color: var(--ink-2); }
+.kd-lock .btn { margin-left: .4rem; vertical-align: middle; }
 .lock-panel .stats-head { align-items: center; }
 .lock-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: .6rem 1.6rem; }
 .lock-cols h3 { margin: .4rem 0 .5rem; font-size: 1rem; }

@@ -7,10 +7,11 @@
  *    12 Punkte, wenn noch vieles Mühe macht, bis 20 Punkte, wenn fast alles sitzt.
  *    Starke Kinder müssen also etwas mehr leisten, schwächere kommen schneller zu einer Münze.
  *  - Eine gut gelöste Runde gibt einen Bonus.
- *  - Keine Münzen für «leichte Reihen sammeln»: Wählt ein Kind selbst nur Reihen, die es schon sicher kann
- *    (oder die 1er-, 2er- bzw. 10er-Reihe), obwohl es schwierigere üben könnte, gibt es keine Münzen.
- *    Üben geht ganz normal weiter. Sobald eine schwierigere Reihe dazukommt, gibt es wieder Münzen.
- *    Gibt die Lehrperson die Reihen fest vor, gilt das nicht (dann entscheidet sie, was geübt wird).
+ *  - Reihensperre gegen «leichte Reihen sammeln»: Nur die 1er-, 2er-, 5er-, 10er- und 20er-Reihe können gesperrt werden.
+ *    Wird eine davon innert kurzer Zeit ganz oft hintereinander geübt (bei mind. 35 der letzten 40 Antworten in den
+ *    Übungen nur leichte Reihen ausgewählt, darunter diese; alles innert 15 Minuten), gibt es für sie 30 Minuten lang keine Münzen. Üben geht ganz normal
+ *    weiter, andere Reihen bringen weiter Münzen. Die Sperre hebt sich nach 30 Minuten von selbst auf; die Lehrperson
+ *    kann sie in der Übersicht auch früher aufheben.
  * Lehrpersonen spielen gratis (zum Ausprobieren).
  */
 'use strict';
@@ -26,47 +27,78 @@ function masteryNow(prog = db.prog) {
   keys.forEach((k) => { const lv = levelOf(prog.f[k]); if (lv === 'ok' || lv === 'top') sure++; });
   return keys.size ? sure / keys.size : 0;
 }
-/* ---------------- Keine Münzen für leichte Reihen ---------------- */
-const COIN_EASY_ROWS = [1, 2, 10];    // kann man mit einer einfachen Regel – zählen immer als «sicher»
-const COIN_SURE = 0.85;               // ab diesem Anteil sicherer Rechnungen gilt eine Auswahl als «schon gekonnt»
-/** Anteil sicherer Rechnungen in diesen Reihen (1er, 2er und 10er zählen als sicher) */
-function masteryOfRows(rows, ps = practiceSettings(), prog = db.prog) {
-  if (!rows.length) return 1;
-  const keys = new Set(buildPool({ ...ps, reihen: rows }).map((x) => makeTask(x.a, x.b, x.op).key));
-  let sure = 0;
-  keys.forEach((k) => {
-    const { a, b } = taskKeyParts(k) || {};
-    const lv = levelOf(prog.f[k]);
-    if (lv === 'ok' || lv === 'top' || COIN_EASY_ROWS.includes(b) || COIN_EASY_ROWS.includes(a)) sure++;
-  });
-  return keys.size ? sure / keys.size : 1;
-}
+/* ---------------- Reihensperre: keine Münzen, wenn eine leichte Reihe ganz oft hintereinander geübt wird ---------------- */
+const COIN_EASY_ROWS = [1, 2, 5, 10, 20]; // nur diese Reihen können gesperrt werden
+const COIN_SPAM = { LAST: 40, NEED: 35, WINDOW: 15 * 60e3, LOCK: 30 * 60e3 };
 /** Welche Reihen übt das Kind gerade? (Reihen-Treppe: die gewählte Reihe, sonst die Auswahl auf der Startseite) */
 const coinRows = () => (typeof ex === 'object' && ex.mode === 'reihen' && ex.reihe ? [ex.reihe] : practiceSettings().reihen);
+/** Zu welcher der geübten Reihen gehört eine Rechnung? (3 · 7 bei der Auswahl 7er → 7er; 2 · 7 bei 2er und 7er → beide) */
+function taskRows(t, rows = coinRows()) {
+  const r = [...new Set([t.a, t.b])].filter((x) => rows.includes(x));
+  return r.length ? r : [t.b];
+}
+/** Ab wann hat die Lehrperson die automatischen Sperren dieses Kindes aufgehoben? (Klasseneinstellung autoFree) */
+const autoFreeAt = () => (typeof isKid === 'function' && isKid() ? +(kid.settings?.autoFree?.[kid.username] || 0) : 0);
+/** Aktive Reihensperren { Reihe: { at, until } } – abgelaufene und von der Lehrperson aufgehobene zählen nicht */
+function rowLocks(prog = db.prog) {
+  const now = Date.now(), free = autoFreeAt(), out = {};
+  Object.entries(prog.rl || {}).forEach(([r, l]) => { if (l && l.until > now && l.at > free) out[r] = l; });
+  return out;
+}
+/** Abgelaufene oder aufgehobene Sperren wegräumen; nach dem Aufheben fängt das Zählen von vorne an */
+function rowLocksTidy(prog = db.prog) {
+  if (!prog.rl) return;
+  const now = Date.now(), free = autoFreeAt();
+  let freed = false;
+  Object.entries(prog.rl).forEach(([r, l]) => { if (!l || l.until <= now || l.at <= free) { if (l && l.at <= free && l.until > now) freed = true; delete prog.rl[r]; } });
+  if (freed) prog.ra = [];
+}
 /**
- * Gibt es für diese Auswahl gerade Münzen? Gesperrt, wenn das Kind selbst nur Leichtes gewählt hat:
- * die gewählten Reihen sitzen schon sicher, und unter den Reihen, die es auch üben könnte, gibt es noch Schwierigeres.
- * Liefert { locked, easy: [Reihen], harder: [Reihen] }.
+ * Jede Antwort in einer Übung vormerken – mit den Reihen, die das Kind dafür ausgewählt hat. Gezählt wird nur, wenn die
+ * Auswahl ausschliesslich aus leichten Reihen besteht (z. B. nur 2er, oder 2er + 10er). Wer eine schwierigere Reihe
+ * dabei hat, übt nicht «ganz oft hintereinander» die leichte – auch wenn die Kartei gerade viele 2er-Rechnungen bringt.
+ * Gibt die Lehrperson die Reihen fest vor, zählt es nicht (ausser in der Reihen-Treppe, dort wählt das Kind die Reihe).
  */
+function coinNoteAnswer(t) {
+  if (gamesFree() || !t) return;
+  const treppe = typeof ex === 'object' && ex.mode === 'reihen';
+  const cls = typeof kidClassSettings === 'function' ? kidClassSettings() : null;
+  if (cls && cls.choose === false && !treppe) return;
+  const p = db.prog, now = Date.now(), sel = coinRows();
+  rowLocksTidy(p);
+  const easy = sel.every((r) => COIN_EASY_ROWS.includes(r));
+  p.ra = [...(p.ra || []).filter((x) => now - x.t < COIN_SPAM.WINDOW), { t: now, r: easy ? sel.slice(0, 5) : [] }].slice(-COIN_SPAM.LAST);
+  if (p.ra.length < COIN_SPAM.LAST) return;
+  const locks = rowLocks(p), count = (r) => p.ra.filter((x) => x.r.includes(r)).length;
+  const add = COIN_EASY_ROWS.filter((r) => !locks[r] && count(r) >= COIN_SPAM.NEED);
+  if (!add.length) return;
+  p.rl = p.rl || {};
+  add.forEach((r) => { p.rl[r] = { at: now, until: now + COIN_SPAM.LOCK }; });
+  p.ra = [];
+  noteCoinLock(add, now + COIN_SPAM.LOCK, true);
+  const L = coinLock();
+  toast(`🔒 ${coinLockText(L.rows.length ? L : { auto: true, rows: add, until: now + COIN_SPAM.LOCK, all: true })}`);
+  coinLockWarned = `auto|${L.until || ''}`;
+  updateCoinUI();
+}
 /** Münzensperre der Lehrperson (aus dem gemeinsamen Münzkonto, js/avatar.js) */
 const teacherCoinLock = () => (typeof isKid === 'function' && isKid() && typeof avLock === 'function' ? avLock() : null);
-function coinLock(rows = coinRows(), treppe = typeof ex === 'object' && ex.mode === 'reihen') {
+/**
+ * Gibt es für diese Reihen gerade Münzen? { locked: alle gesperrt, rows: gesperrte Reihen, until, teacher }
+ * locked = false, rows nicht leer: nur ein Teil der Auswahl ist gesperrt (die anderen Reihen bringen weiter Münzen).
+ */
+function coinLock(rows = coinRows()) {
   const T = teacherCoinLock();
-  if (T) return { locked: true, teacher: T, easy: [], harder: [] };
-  const ps = practiceSettings();
-  const cls = typeof kidClassSettings === 'function' ? kidClassSettings() : null;
-  const fixed = cls && cls.choose === false;
-  // was das Kind auch üben könnte: Treppe → alle Reihen der Auswahl; sonst alle erlaubten Reihen (bei fester Vorgabe: keine Wahl)
-  const could = treppe ? ps.reihen : fixed ? rows : (cls?.reihen?.length ? cls.reihen : reihenFor(ps.big)).filter((r) => reihenFor(ps.big).includes(r));
-  const rest = could.filter((r) => !rows.includes(r));
-  const no = { locked: false, easy: [], harder: [] };
-  if (!rest.length || gamesFree()) return no;
-  if (masteryOfRows(rows, ps) < COIN_SURE) return no;
-  const harder = rest.filter((r) => masteryOfRows([r], ps) < COIN_SURE);
-  if (!harder.length) return no;
-  return { locked: true, easy: rows, harder };
+  if (T) return { locked: true, teacher: T, rows: [] };
+  const lk = rowLocks(), locked = rows.filter((r) => lk[r]);
+  if (!locked.length || gamesFree()) return { locked: false, rows: [] };
+  const until = Math.max(...locked.map((r) => lk[r].until));
+  return { locked: locked.length === rows.length, auto: true, rows: locked, until, all: locked.length === rows.length };
 }
-const coinLockText = (L) => L.teacher ? avLockText(L.teacher) : `Keine Münzen für ${L.easy.length === 1 ? `die ${L.easy[0]}er-Reihe` : `die Reihen ${L.easy.join(', ')}`} – das kannst du schon sicher. Nimm eine schwierigere Reihe dazu (z. B. ${L.harder.slice(0, 3).map((r) => `${r}er`).join(', ')}), dann gibt es wieder Münzen.`;
+const coinRowsTxt = (rows) => (rows.length === 1 ? `die ${rows[0]}er-Reihe` : `die ${rows.slice(0, -1).map((r) => `${r}er-`).join(', ')} und ${rows[rows.length - 1]}er-Reihe`);
+const clockTxt = (ts) => new Date(ts).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
+const coinLockText = (L) => (L.teacher ? avLockText(L.teacher)
+  : `${coinRowsTxt(L.rows).replace(/^die/, 'Die')} hast du gerade ganz oft hintereinander geübt. Bis ${clockTxt(L.until)} Uhr gibt es dafür keine Münzen – üben kannst du sie trotzdem.${L.all ? ' Mit anderen Reihen verdienst du weiter Münzen.' : ' Die anderen Reihen bringen weiter Münzen.'}`);
 
 /** Punkte für eine Münze: 12 (vieles macht noch Mühe) bis 20 (fast alles sitzt) */
 const coinThreshold = () => Math.round(12 + 8 * masteryNow());
@@ -81,13 +113,14 @@ function pointsFor(before, ms, ok, factor = 1) {
   return p * factor;
 }
 /** Punkte gutschreiben; liefert die Zahl neuer Münzen */
-function earnPoints(pts, from = null) {
+function earnPoints(pts, from = null, task = null) {
   if (!pts) return 0;
-  const L = coinLock();
-  if (L.locked) {   // üben geht weiter, aber ohne Münzen – einmal pro Übung Bescheid geben
-    if (!L.teacher) noteCoinLock(L);
-    const key = L.teacher ? 'teacher' : `${L.easy.join(',')}|${typeof ex === 'object' ? ex.mode : ''}`;
-    if (coinLockWarned !== key) { coinLockWarned = key; toast(`🔒 ${coinLockText(L)}`); }
+  // gesperrt? Lehrperson: alles. Reihensperre: diese Rechnung (bzw. beim Rundenbonus die ganze Auswahl) gehört nur zu gesperrten Reihen
+  const L = coinLock(task ? taskRows(task) : coinRows());
+  if (L.locked) {   // üben geht weiter, aber ohne Münzen – einmal Bescheid geben
+    if (!L.teacher) { noteCoinLock(L.rows, L.until, false); coinLockPoll(); }
+    const key = L.teacher ? 'teacher' : `auto|${coinLock().until || L.until}`; // pro Sperre nur einmal Bescheid geben
+    if (coinLockWarned !== key) { coinLockWarned = key; const S = L.teacher ? L : coinLock(); toast(`🔒 ${coinLockText(S.rows.length || S.teacher ? S : L)}`); }
     updateCoinUI();
     return 0;
   }
@@ -103,13 +136,28 @@ function earnPoints(pts, from = null) {
   if (gained && typeof avatarEarnCoins === 'function') avatarEarnCoins(gained); // auch fürs Avatar-Konto (gemeinsam mit Vokaboom)
   return gained;
 }
-/** Automatische Sperre im Übungsstand vermerken (wird mit der Klasse synchronisiert → Übersicht der Lehrperson) */
-function noteCoinLock(L) {
+/**
+ * Reihensperre im Übungsstand vermerken (wird mit der Klasse synchronisiert → Übersicht der Lehrperson).
+ * fresh = neue Sperre; sonst eine Antwort, die wegen der Sperre keine Punkte gab (n zählt mit).
+ */
+function noteCoinLock(rows, until, fresh) {
   if (typeof isKid !== 'function' || !isKid()) return;
   const old = db.prog.lock, d = today();
   const same = old && old.day === d;
-  db.prog.lock = { at: Date.now(), day: d, n: same ? old.n + 1 : 1, cnt: old ? old.cnt + (same ? 0 : 1) : 1, rows: [...L.easy] };
+  db.prog.lock = { at: Date.now(), day: d, n: (same ? old.n : 0) + (fresh ? 0 : 1), cnt: old ? old.cnt + (same ? 0 : 1) : 1,
+    rows: [...new Set([...(fresh || !same ? [] : old.rows || []), ...rows])].sort((x, y) => x - y), until };
   saveDB();
+}
+/** Während einer Sperre ab und zu nachsehen, ob die Lehrperson sie aufgehoben hat (ohne die Übung zu stören) */
+let coinPollAt = 0;
+function coinLockPoll() {
+  if (typeof isKid !== 'function' || !isKid() || Date.now() - coinPollAt < 40e3) return;
+  coinPollAt = Date.now();
+  cloudClient().then((c) => c.rpc('einmaleins_student_data', { p_token: kid.token })).then(({ data, error }) => {
+    if (error || !data?.class) return;
+    kid.settings = cleanClassSettings(data.class.settings);
+    if (Object.keys(rowLocks()).length < Object.keys(db.prog.rl || {}).length) { rowLocksTidy(); saveDB(); toast('🔓 Deine Lehrperson hat die Reihensperre aufgehoben – es gibt wieder Münzen.'); updateCoinUI(); }
+  }).catch(() => { /* offline */ });
 }
 /** Ein Spiel bezahlen. Liefert true, wenn gespielt werden darf. */
 function payForGame() {
@@ -146,7 +194,7 @@ function updateCoinUI() {
 function exCoinHTML() {
   if (gamesFree()) return '<span id="ex-coin" hidden></span>';
   const L = coinLock();
-  if (L.locked) return `<span class="ex-coin locked" id="ex-coin" title="${esc(coinLockText(L))}">🔒${COIN_SVG}<b>${playCoins()}</b><small>keine Münzen</small></span>`;
+  if (L.locked) return `<span class="ex-coin locked" id="ex-coin" title="${esc(coinLockText(L))}">🔒${COIN_SVG}<b>${playCoins()}</b><small>${L.teacher ? 'keine Münzen' : `bis ${clockTxt(L.until)}`}</small></span>`;
   const c = coinsOf(), th = coinThreshold();
   return `<span class="ex-coin" id="ex-coin" title="Noch ${Math.max(0, Math.ceil((th - c.p) * 10) / 10)} Punkte bis zur nächsten Münze">${COIN_SVG}<b>${playCoins()}</b><i class="coin-prog"><i style="width:${Math.min(100, (c.p / th) * 100)}%"></i></i></span>`;
 }
@@ -187,7 +235,7 @@ function openCoinsInfo() {
       <li><b>Schwierige Rechnungen zählen mehr:</b> Rechnungen, die dir noch Mühe machen, geben 1,5 Punkte. Schnelle Antworten etwas extra.</li>
       <li><b>Gute Runde = Bonus:</b> Mindestens 80 % richtig gibt 2 Punkte dazu, alles richtig 4.</li>
       <li><b>Eine Münze = ${th} Punkte.</b> Je sicherer du schon rechnest, desto mehr Punkte braucht eine Münze.</li>
-      <li><b>Keine Münzen fürs «Leichte-Reihen-Sammeln»:</b> Wer nur Reihen auswählt, die er schon sicher kann (oder 1er, 2er, 10er), obwohl er schwierigere üben könnte, bekommt dafür keine Münzen. Üben geht trotzdem.</li>
+      <li><b>Keine Münzen fürs «Leichte-Reihen-Sammeln»:</b> Wer die 1er-, 2er-, 5er-, 10er- oder 20er-Reihe ganz oft hintereinander übt, bekommt dafür eine halbe Stunde lang keine Münzen. Üben geht trotzdem, und andere Reihen bringen weiter Münzen.</li>
       <li><b>Ein Spiel kostet ${GAME_COST} Münze.</b></li>
     </ul>
     <p class="muted small">Bisher verdient: ${c.earned} · ausgegeben: ${c.spent}</p>
