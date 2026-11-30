@@ -591,7 +591,7 @@ function lqAnswer(v) {
   const s = LV.st;
   if (s.phase !== 'play' || s.lock || !s.t) return;
   const t = s.t, ok = Number(v) === t.answer;
-  try { recordAnswer(t, v, performance.now() - t.shownAt); } catch { /* */ }
+  try { recordAnswer(t, v, performance.now() - t.shownAt, db.prog, `l:${s.kind || 'live'}`); } catch { /* */ }
   LV.ch?.send({ t: 'ans', id: LV.me.id, ok });
   if (ok) {
     s.my++;
@@ -688,7 +688,7 @@ const liveActions = {
     if (s.marked.has(i)) s.marked.delete(i); else {
       s.marked.add(i);
       // Karteikasten: das Ergebnis der aktuellen Rechnung gefunden → zählt als richtig gelöst (einmal pro Rechnung)
-      if (s.task && s.card[i] === s.task.a * s.task.b && s.recN !== s.n) { s.recN = s.n; try { recordAnswer(makeTask(s.task.a, s.task.b, 'mul'), s.card[i], Math.min(8000, performance.now() - (s.taskAt || performance.now()))); } catch { /* */ } }
+      if (s.task && s.card[i] === s.task.a * s.task.b && s.recN !== s.n) { s.recN = s.n; try { recordAnswer(makeTask(s.task.a, s.task.b, 'mul'), s.card[i], null); } catch { /* */ } } // Suchzeit auf der Karte ist keine Rechenzeit
     }
     s.result = null;
     tone([s.marked.has(i) ? 880 : 520], 0.04, 'sine', 0.04);

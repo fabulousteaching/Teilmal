@@ -57,7 +57,7 @@ const DEFAULT_SETTINGS = {
   sound: true,
   theme: 'auto',
 };
-const emptyProg = () => ({ v: 1, q: 0, f: {}, days: {}, best: {}, time: 0, at: 0, coins: { c: 0, p: 0, earned: 0, spent: 0 } });
+const emptyProg = () => ({ v: 1, q: 0, f: {}, days: {}, best: {}, base: {}, time: 0, at: 0, coins: { c: 0, p: 0, earned: 0, spent: 0 } });
 let db = { settings: structuredClone(DEFAULT_SETTINGS), prog: emptyProg() };
 
 function cleanProg(p) {
@@ -81,11 +81,16 @@ function cleanProg(p) {
       rows: Array.isArray(L.rows) ? L.rows.map(Number).filter((r) => Number.isInteger(r) && r > 0 && r <= 20).slice(0, 20) : [],
     };
   }
+  // übliches Tempo des Kindes je Übung bzw. Spiel (für «dauert länger als sonst»)
+  if (p.base && typeof p.base === 'object') Object.entries(p.base).slice(0, 80).forEach(([k, v]) => {
+    if (/^[a-z]{1,4}:?[a-z0-9-]{0,24}$/.test(k) && v && Number.isFinite(+v.ms) && +v.ms > 0) out.base[k] = { ms: Math.round(clamp(+v.ms, 300, 30000)), n: Math.max(0, Math.floor(+v.n || 0)) };
+  });
   if (p.f && typeof p.f === 'object') {
     Object.entries(p.f).forEach(([k, s]) => {
       if (!/^\d{1,3}[x:]\d{1,2}$/.test(k) || !s || typeof s !== 'object') return;
       out.f[k] = {
         n: +s.n || 0, w: +s.w || 0, b: clamp(+s.b || 0, 0, 5), d: +s.d || 0, t: +s.t || 0, ms: +s.ms || 0,
+        ...(Number.isFinite(+s.rt) && +s.rt > 0 ? { rt: Math.round(clamp(+s.rt, 0.2, 5) * 100) / 100 } : {}),
         h: typeof s.h === 'string' ? s.h.replace(/[^01]/g, '').slice(-10) : '',
         ...(Array.isArray(s.e) ? { e: s.e.map(String).slice(0, 5) } : {}),
       };
@@ -224,43 +229,104 @@ const BOX_GAP = [4, 9, 18, 35, 70, 140];
 const SLOW_MS = 6000;
 const statOf = (key, prog = db.prog) => prog.f[key];
 
-/** Wie viel Mühe macht eine Rechnung? 0 = keine, 1 = sehr viel */
+/* ---------------- Tempo: wie lange braucht das Kind für eine Rechnung? ----------------
+   Jedes Kind ist anders schnell, und Eintippen dauert länger als Antippen oder Zielen. Darum vergleicht Teilmal die Zeit
+   mit dem eigenen üblichen Tempo des Kindes – getrennt für jede Übung und jedes Spiel (prog.base).
+   Verhältnis r = Zeit ÷ übliches Tempo: 1 = wie immer, 2 = doppelt so lange. Pro Rechnung wird r gemittelt (s.rt).
+   Wer für eine Rechnung deutlich länger braucht als sonst, hat damit Mühe – sie kommt öfter dran. */
+const SPEED = { HESITANT: 1.45, SLOW: 2.1, ABS_HESITANT: 9000, ABS_SLOW: 14000, BASE_N: 8, DEFAULT: 3500, FLOOR: 1500 };
+/** Wo wurde geantwortet? Übungen geben es mit (m:trainer …), in Spielen automatisch g:<spiel> */
+function speedKind(kind) {
+  if (kind) return kind;
+  if (typeof ui === 'object' && ui.view === 'game' && typeof game === 'object' && game.id) return `g:${game.id}`;
+  return 'x';
+}
+/** Übliches Tempo (ms) des Kindes in dieser Übung bzw. diesem Spiel; am Anfang ein vorsichtiger Standardwert */
+function speedBase(prog, kind) {
+  const b = prog.base?.[kind];
+  if (!b || !b.n) return SPEED.DEFAULT;
+  const w = Math.min(1, b.n / SPEED.BASE_N);
+  return b.ms * w + SPEED.DEFAULT * (1 - w);
+}
+function speedLearn(prog, kind, ms) {
+  prog.base = prog.base || {};
+  const b = prog.base[kind] || (prog.base[kind] = { ms: SPEED.DEFAULT, n: 0 });
+  const x = b.n ? clamp(ms, b.ms * 0.5, b.ms * 2) : ms; // Ausreisser dämpfen
+  // Das übliche Tempo folgt schnellen Antworten rascher als langsamen: Rechnungen, die Mühe machen, kommen öfter dran
+  // und würden sonst den Vergleichswert nach oben ziehen (dann sähe nichts mehr langsam aus).
+  b.ms = Math.round(b.n < SPEED.BASE_N ? (b.ms * b.n + x) / (b.n + 1) : b.ms + (x - b.ms) * (x < b.ms ? 0.1 : 0.025));
+  b.n++;
+}
+/** Eine richtige Antwort: schnell, zögerlich oder langsam? */
+function speedClass(r, ms) {
+  if (r >= SPEED.SLOW || ms >= SPEED.ABS_SLOW) return 'slow';
+  if (r >= SPEED.HESITANT || ms >= SPEED.ABS_HESITANT) return 'hesitant';
+  return 'fast';
+}
+/** Wie viel länger als üblich braucht das Kind für diese Rechnung? 0 = wie sonst, 1 = viel länger */
+function slowOf(s) {
+  if (!s) return 0;
+  if (s.rt) return clamp((s.rt - 1.15) / 1.0, 0, 1);
+  return s.ms ? clamp((s.ms - 3500) / 6500, 0, 1) : 0; // ältere Daten ohne Tempo-Vergleich
+}
+const SLOW_LABEL = (s) => { const k = slowOf(s); return k >= 0.6 ? 'dauert noch lange' : k >= 0.3 ? 'dauert etwas länger' : ''; };
+
+/** Wie viel Mühe macht eine Rechnung? 0 = keine, 1 = sehr viel. Fehler, Tempo und Karteifach zählen. */
 function difficulty(s) {
   if (!s || !s.n) return 0;
   const h = s.h || '';
   const recentErr = h.length ? (h.length - h.replace(/0/g, '').length) / h.length : 0;
   const total = s.w / s.n;
-  const slow = s.ms ? clamp((s.ms - 3500) / 6500, 0, 1) : 0;
+  const slow = slowOf(s);
   const box = (5 - s.b) / 5;
-  return clamp(0.45 * recentErr + 0.2 * total + 0.15 * slow + 0.2 * box * (s.w ? 1 : 0.3), 0, 1);
+  return clamp(0.4 * recentErr + 0.15 * total + 0.25 * slow + 0.2 * box * (s.w || slow > 0.3 ? 1 : 0.3), 0, 1);
 }
 /** Stufe für die Farben der Einmaleins-Tafel */
 function levelOf(s) {
   if (!s || !s.n) return 'none';
   const h = s.h || '';
   const recentErr = h.length ? (h.length - h.replace(/0/g, '').length) / h.length : 0;
-  if ((s.b === 0 && s.w) || recentErr >= 0.4) return 'weak';
-  if (s.b <= 1 || difficulty(s) >= 0.3) return 'shaky';
-  if (s.b >= 4 && (!s.ms || s.ms < SLOW_MS)) return 'top';
+  const slow = slowOf(s);
+  if ((s.b === 0 && s.w) || recentErr >= 0.4 || slow >= 0.75) return 'weak';
+  if (s.b <= 1 || difficulty(s) >= 0.3 || slow >= 0.35) return 'shaky';
+  if (s.b >= 4 && slow < 0.15 && (!s.ms || s.ms < SLOW_MS)) return 'top';
   return 'ok';
 }
 const LEVEL_NAMES = { none: 'noch nicht geübt', weak: 'macht noch Mühe', shaky: 'wackelt noch', ok: 'gut', top: 'sitzt sicher' };
 
-/** Eine Antwort festhalten. Liefert true, wenn sie richtig war. */
-function recordAnswer(task, given, ms, prog = db.prog) {
+/**
+ * Eine Antwort festhalten. Liefert true, wenn sie richtig war.
+ * ms: Rechenzeit; null = nicht messbar (z. B. Spiele, in denen man erst hinlaufen oder lenken muss).
+ * kind: wo geantwortet wurde (Übungen geben es an, Spiele werden erkannt) – für den Vergleich mit dem eigenen Tempo.
+ * Karteikasten: falsch → vorderstes Fach, kommt nach 3–5 Aufgaben wieder.
+ * Richtig und schnell → ein Fach weiter. Richtig, aber zögerlich (deutlich länger als sonst) → höchstens Fach 2 und
+ * etwas früher wieder. Richtig, aber sehr langsam → Fach 1, kommt bald wieder.
+ */
+function recordAnswer(task, given, ms, prog = db.prog, kind = null) {
   const ok = Number(given) === task.answer;
   prog.q++;
   const s = prog.f[task.key] || (prog.f[task.key] = { n: 0, w: 0, b: 0, d: 0, t: 0, ms: 0, h: '' });
   const first = !s.n;
   s.n++; s.t = Date.now();
   s.h = (s.h + (ok ? '1' : '0')).slice(-10);
-  const msC = clamp(ms || 0, 300, 30000);
+  const timed = Number.isFinite(ms) && ms > 0;
+  const msC = timed ? clamp(ms, 300, 30000) : 0;
   if (ok) {
-    s.ms = s.ms ? Math.round(s.ms * 0.65 + msC * 0.35) : msC;
-    const slow = msC > SLOW_MS;
-    if (first && !slow) s.b = 3;                        // auf Anhieb schnell gewusst: kommt erst später wieder
-    else if (!slow || s.b < 1) s.b = Math.min(5, s.b + 1);
-    s.d = prog.q + BOX_GAP[s.b] + rand(Math.ceil(BOX_GAP[s.b] / 3) + 1);
+    let cls = 'fast';
+    if (timed) {
+      const k = speedKind(kind);
+      const r = clamp(msC / Math.max(SPEED.FLOOR, speedBase(prog, k)), 0.2, 5);
+      cls = speedClass(r, msC);
+      s.rt = Math.round((s.rt ? s.rt * 0.55 + r * 0.45 : r) * 100) / 100;
+      s.ms = s.ms ? Math.round(s.ms * 0.65 + msC * 0.35) : msC;
+      speedLearn(prog, k, msC);
+    }
+    if (cls === 'slow') s.b = 1;                                   // gewusst, aber mit viel Mühe: bald nochmals
+    else if (cls === 'hesitant') s.b = Math.min(s.b + 1, 2);       // gezögert: rückt höchstens bis Fach 2
+    else if (first) s.b = timed ? 3 : 2;                           // auf Anhieb schnell gewusst: kommt erst später wieder
+    else s.b = Math.min(5, s.b + 1);
+    const gap = BOX_GAP[s.b] * (cls === 'hesitant' ? 0.7 : 1);
+    s.d = prog.q + Math.round(gap) + rand(Math.ceil(gap / 3) + 1);
   } else {
     s.w++;
     s.b = 0;
@@ -269,7 +335,7 @@ function recordAnswer(task, given, ms, prog = db.prog) {
   }
   const d = today();
   prog.days[d] = (prog.days[d] || 0) + 1;
-  prog.time += Math.min(msC, 20000);
+  prog.time += timed ? Math.min(msC, 20000) : 3000;
   prog.at = Date.now();
   saveDB();
   return ok;
@@ -280,13 +346,14 @@ function wakeUpDue(prog = db.prog) {
   const now = Date.now();
   Object.values(prog.f).forEach((s) => {
     const age = now - (s.t || 0);
-    if ((s.b <= 2 && s.w && age > 14 * 3600e3) || (s.b >= 3 && age > 6 * 86400e3)) s.d = Math.min(s.d, prog.q);
+    if ((s.b <= 2 && (s.w || slowOf(s) >= 0.35) && age > 14 * 3600e3) || (s.b >= 3 && age > 6 * 86400e3)) s.d = Math.min(s.d, prog.q);
   });
 }
 
 /**
  * Wählt die nächste Aufgabe – wie eine Lernkartei (gilt für alle Übungen und alle Spiele):
- * – Fällige Rechnungen zuerst (ihr Abstand ist erreicht); aus dem vordersten Fach zuerst, darin die schwierigsten.
+ * – Fällige Rechnungen zuerst (ihr Abstand ist erreicht); aus dem vordersten Fach zuerst, darin die schwierigsten
+ *   (viele Fehler oder deutlich länger als das eigene übliche Tempo).
  *   Falsch beantwortete liegen im vordersten Fach und sind nach 3–5 anderen Aufgaben wieder fällig.
  * – Ist nichts fällig: neue Rechnungen, die noch nie dran waren.
  * – Ist auch nichts neu: die Rechnung, die als nächste fällig wird (vordere Fächer zuerst).
@@ -507,7 +574,7 @@ function progSummary(prog = db.prog, keys = null) {
 /** Die Rechnungen, die am meisten Mühe machen (für Übersicht und Arbeitsblatt) */
 function hardestKeys(prog = db.prog, limit = 8, allowed = null) {
   return Object.entries(prog.f)
-    .filter(([k, s]) => s.n && (!allowed || allowed(k)) && (s.w || (s.ms && s.ms > SLOW_MS)))
+    .filter(([k, s]) => s.n && (!allowed || allowed(k)) && (s.w || slowOf(s) >= 0.3))
     .map(([k, s]) => ({ key: k, s, d: difficulty(s) }))
     .filter((x) => x.d > 0.12)
     .sort((x, y) => y.d - x.d || y.s.w - x.s.w)

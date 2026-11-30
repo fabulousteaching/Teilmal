@@ -75,6 +75,7 @@ function mergeProg(a, b) {
   out.at = Math.max(A.at, B.at);
   Object.entries(A.f).forEach(([k, s]) => { const r = B.f[k]; if (!r || s.n > r.n || (s.n === r.n && s.t > r.t)) out.f[k] = s; });
   Object.entries(A.days).forEach(([d, n]) => { out.days[d] = Math.max(n, B.days[d] || 0); });
+  Object.entries(A.base || {}).forEach(([k, v]) => { const o = B.base?.[k]; if (!o || v.n > o.n) out.base[k] = { ...v }; }); // übliches Tempo: das mit mehr Antworten
   const lower = (k) => LOWER_BETTER.has(k) || /^b:[a-z]+:speed:/.test(k); // Speed-Zeiten: weniger ist besser
   Object.entries(A.best).forEach(([k, v]) => { const o = B.best[k]; out.best[k] = o == null ? v : lower(k) ? Math.min(v, o) : Math.max(v, o); });
   // Münzen: es gilt der Stand mit mehr Aktivität (verdient + ausgegeben), damit nichts verloren geht
@@ -1460,7 +1461,7 @@ function classOverviewHTML(c, kids) {
         <td><span class="pill ${accClass(r.all.acc)}">${pctTxt(r.all.acc)}</span></td>
         <td class="num">${r.all.ms ? (r.all.ms / 1000).toFixed(1).replace('.', ',') + ' s' : '–'}</td>
         <td><span class="mini-bar" title="${r.sum.sure} von ${total} Rechnungen sitzen gut"><i style="width:${(r.sum.sure / total) * 100}%"></i></span><small>${r.sum.sure}/${total}</small></td>
-        <td class="hard-chips">${r.hard.length ? r.hard.map((h) => `<span class="hchip" title="${h.s.w}× falsch${typicalErrors(h.s).length ? ', oft ' + typicalErrors(h.s).join(', ') : ''}">${esc(keyLabel(h.key))}</span>`).join('') : '<small class="muted">–</small>'}</td>`
+        <td class="hard-chips">${r.hard.length ? r.hard.map((h) => `<span class="hchip" title="${h.s.w}× falsch${typicalErrors(h.s).length ? ', oft ' + typicalErrors(h.s).join(', ') : ''}${SLOW_LABEL(h.s) ? ', ' + SLOW_LABEL(h.s) : ''}">${esc(keyLabel(h.key))}</span>`).join('') : '<small class="muted">–</small>'}</td>`
         : '<td colspan="5" class="muted small">Noch nicht geübt</td>'}
       <td class="small">${fmtDay(r.at)}</td>
       <td><button class="btn small secondary" data-action="sheet-kid" data-id="${r.st.id}" title="Übungsblatt für ${esc(kidName(r.st))}">${icon('print')}<span class="hide-sm">Blatt</span></button></td>

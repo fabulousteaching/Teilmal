@@ -197,7 +197,7 @@ function mzStep(i) {
   el.classList.add('visited');
   if (c.kind === 'num' && !c.seen) {
     c.seen = true;
-    try { recordAnswer(makeTask(c.k, m.r, 'mul'), c.v, 4000); } catch { /* */ }
+    try { recordAnswer(makeTask(c.k, m.r, 'mul'), c.v, null); } catch { /* */ }
     sfx.good();
     mzFloat([x, y], `${c.k} ${SIGN()} ${m.r} = <b>${c.v}</b>`, 'good');
     if (runRight()) return;
@@ -556,7 +556,7 @@ function snStep(dt) {
     const f = s.foods[i];
     if (Math.hypot(f.x - s.x, f.y - s.y) > SN.R + 22) continue;
     const t = s.t;
-    recordAnswer(t, f.v, Math.min(5000, performance.now() - t.shownAt)); // Lenkzeit ist keine Rechenzeit
+    recordAnswer(t, f.v, null); // Lenkzeit ist keine Rechenzeit
     snBurst(f.x, f.y, f.ok ? ['#fde047', '#86efac', '#ffffff', s.skin.a] : ['#fca5a5', '#f87171', '#ffffff'], f.ok ? 26 : 14);
     if (f.ok) {
       sfx.good();
@@ -825,13 +825,13 @@ function pzPlace(i, cell) {
     tile?.classList.remove('nope'); void tile?.offsetWidth; tile?.classList.add('nope');
     cell.classList.remove('miss'); void cell.offsetWidth; cell.classList.add('miss');
     setTimeout(() => cell.classList.remove('miss'), 450);
-    try { recordAnswer(task, v, 6000); } catch { /* */ }
+    try { recordAnswer(task, v, null); } catch { /* */ }
     runWrong();
     return;
   }
   pz.used.add(i);
   sfx.good();
-  try { recordAnswer(task, v, 4000); } catch { /* */ }
+  try { recordAnswer(task, v, null); } catch { /* */ }
   cell.textContent = v; cell.classList.add('filled');
   tile?.classList.add('placed');
   sparkle(cell, 8);
@@ -1464,7 +1464,7 @@ function csTry(force) {
   if (!c.typed) return;
   const hit = c.mons.filter((m) => !m.targeted && !m.dying && m.out !== false && m.t.answer === v).sort((a, b) => a.x - b.x)[0];
   if (hit) {
-    recordAnswer(hit.t, v, performance.now() - hit.t.shownAt);
+    recordAnswer(hit.t, v, null); // mehrere Gegner gleichzeitig: die Zeit gehört nicht zu einer Rechnung
     if (c.r3) c.r3.shoot(hit); else csShoot(hit); // 3D-Version: js/castle3d.js
     c.typed = ''; $('#cstyped').innerHTML = CS_EMPTY;
     if (!c.r3) sfx.good();

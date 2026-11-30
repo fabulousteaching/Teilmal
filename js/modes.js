@@ -139,7 +139,7 @@ function submitInput(v) {
   if (ex.mode === 'reihen') { ex.phase = 'done'; reiheAnswer(v); return; }
   const ms = performance.now() - t.shownAt;
   const before = statOf(t.key) ? { ...statOf(t.key) } : null;
-  const ok = recordAnswer(t, v, ms);
+  const ok = recordAnswer(t, v, ms, db.prog, `m:${ex.mode}`);
   if (ok) earnPoints(pointsFor(before, ms, true), $('#tcard'));
   const card = $('#tcard'), fb = $('#fb');
   if (ok) {
@@ -205,7 +205,7 @@ function exChoose(btn) {
   const v = btn.dataset.v;
   const ms = performance.now() - t.shownAt;
   const before = statOf(t.key) ? { ...statOf(t.key) } : null;
-  const ok = recordAnswer(t, v, ms);
+  const ok = recordAnswer(t, v, ms, db.prog, `m:${ex.mode}`);
   if (ok) earnPoints(pointsFor(before, ms, true, 0.75), $('#tcard')); // Auswählen ist leichter
   ex.phase = 'done';
   $$('.choice').forEach((b) => { b.disabled = true; if (Number(b.dataset.v) === t.answer) b.classList.add('right'); });
@@ -350,7 +350,7 @@ function reiheAnswer(v) {
   const before = statOf(t.key) ? { ...statOf(t.key) } : null;
   // Die Treppe ist leichter als freies Rechnen (immer ± die Reihe): fürs Gedächtnis zählen nur Fehler
   // beim ersten Versuch; Punkte gibt es nur, wenn es auf Anhieb stimmt.
-  if (first && !ok) recordAnswer(t, v, ms);
+  if (first && !ok) recordAnswer(t, v, ms, db.prog, `m:${ex.mode}`);
   const st = $(`.stair[data-a="${t.a}"]`);
   const card = $('#tcard');
   if (ok) {

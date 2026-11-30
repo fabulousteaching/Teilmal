@@ -542,7 +542,7 @@ async function startRunner3D() {
     },
     onAnswer: (ok, q, lane) => {
       if (!runOn()) return { over: true };
-      recordAnswer(q.t, q.vals[lane], 3000);
+      recordAnswer(q.t, q.vals[lane], null); // Laufzeit zum Bogen ist keine Rechenzeit
       if (ok) return { over: runRight() };
       return { over: runWrong(q.t) };
     },
@@ -1217,7 +1217,7 @@ function memFlip(btn) {
   if (d.kind === c.kind) { other.classList.remove('sel'); game.sel = i; return; } // zwei Rechnungen: neue Wahl
   const match = c.id === d.id;
   const task = c.kind === 'task' ? c.t : d.t, val = c.kind === 'res' ? c.t.answer : d.t.answer;
-  recordAnswer(task, val, Math.min(5000, performance.now() - game.lastFound)); // Suchzeit ist keine Rechenzeit
+  recordAnswer(task, val, null); // Suchzeit ist keine Rechenzeit
   if (match) {
     c.done = d.done = true;
     game.combo++;

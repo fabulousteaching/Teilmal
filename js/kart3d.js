@@ -1813,7 +1813,7 @@ async function startKart3D() {
     const a = S.ask; if (!a || a.stn !== stn) return;
     S.ask = null;
     const val = stn.vals[lane];
-    const ok = recordAnswer(a.t, val, 3000);
+    const ok = recordAnswer(a.t, val, null); // Fahrzeit ist keine Rechenzeit
     $$('#kans .ka').forEach((el, i) => el.classList.add(i === stn.correct ? 'right' : i === lane ? 'wrong' : 'fade'));
     stn.label.forEach((l, i) => l.el.classList.add(i === stn.correct ? 'right' : i === lane ? 'wrong' : 'fade'));
     if (ok) {

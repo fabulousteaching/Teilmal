@@ -341,7 +341,8 @@ function focusListHTML(prog) {
     const k = taskKeyParts(key);
     const ans = k.op === 'div' ? k.a : k.a * k.b;
     const errs = typicalErrors(s);
-    return `<li><span class="fl-task">${esc(keyLabel(key))} = <b>${ans}</b></span><span class="fl-info">${s.w}× falsch${errs.length ? ` · oft: ${errs.join(', ')}` : ''}</span></li>`;
+    const info = [s.w ? `${s.w}× falsch` : '', errs.length ? `oft: ${errs.join(', ')}` : '', SLOW_LABEL(s)].filter(Boolean).join(' · ');
+    return `<li><span class="fl-task">${esc(keyLabel(key))} = <b>${ans}</b></span><span class="fl-info">${info}</span></li>`;
   }).join('')}</ul>`;
 }
 
@@ -379,6 +380,8 @@ function openFactInfo(keyList, prog = tafelProg || db.prog) {
   const msS = stats.filter((x) => x.ms);
   const ms = msS.length ? msS.reduce((x, y) => x + y.ms, 0) / msS.length : 0;
   const errs = typicalErrors({ e: stats.flatMap((x) => x.e || []) });
+  const slowS = stats.reduce((m, x) => (slowOf(x) > slowOf(m) ? x : m), null), slowLbl0 = slowS ? SLOW_LABEL(slowS) : '';
+  const slowLbl = slowLbl0 === 'dauert noch lange' ? 'dauert noch deutlich länger' : slowLbl0 === 'dauert etwas länger' ? 'dauert etwas länger' : '';
   const hist = stats.map((x) => x.h || '').join('').slice(-12);
   const t = makeTask(k.a, k.b, k.op);
   const lv = mergedLevel(prog, keys);
@@ -392,6 +395,7 @@ function openFactInfo(keyList, prog = tafelProg || db.prog) {
       <div class="stat-tile"><b>${w}</b><small>mal falsch</small></div>
       <div class="stat-tile"><b>${ms ? (ms / 1000).toFixed(1).replace('.', ',') + ' s' : '–'}</b><small>Zeit</small></div>
     </div>
+    ${slowLbl ? `<p class="muted">⏱️ Diese Rechnung ${slowLbl} als die anderen – darum kommt sie öfter dran.</p>` : ''}
     ${errs.length ? `<p>Häufige falsche Antworten: <strong>${errs.join(', ')}</strong></p>` : ''}
     ${hist ? `<p class="hist" aria-label="Letzte Versuche">${[...hist].map((x) => `<i class="${x === '1' ? 'ok' : 'bad'}"></i>`).join('')}</p>` : ''}` : '<p class="muted">Noch nicht geübt.</p>'}
     <div class="help-box">${dotFieldSVG(k.a, k.b, { size: k.a > 10 || k.b > 10 ? 10 : 14 })}<p>${esc(strategyText(t))}</p></div>`, { label: title });
