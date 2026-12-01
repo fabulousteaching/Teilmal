@@ -48,7 +48,7 @@ async function cloudClient() {
   });
   return cloud.client;
 }
-function setCloudUser(user) { cloud.uid = user.id; cloud.user = user.email || ''; setTimeout(toolSeen, 0); }
+function setCloudUser(user) { cloud.uid = user.id; cloud.user = user.email || ''; setTimeout(toolSeen, 0); setTimeout(() => { if (typeof inviteTry === 'function') inviteTry(); }, 0); }
 function forgetCloudUser() {
   cloud.uid = ''; cloud.user = '';
   if (typeof klass === 'object') Object.assign(klass, { list: [], students: {}, progress: {}, loaded: false, error: '' });

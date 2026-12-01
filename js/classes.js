@@ -400,7 +400,7 @@ function kidHelloHTML() {
 /* =========================================================
    Klassen der Lehrperson
    ========================================================= */
-const klass = { list: [], students: {}, progress: {}, locks: {}, loaded: false, loading: null, error: '', tab: 'overview', kidDetail: '', confirm: '', busy: false };
+const klass = { list: [], students: {}, progress: {}, locks: {}, loaded: false, loading: null, error: '', tab: 'overview', kidDetail: '', confirm: '', busy: false, team: {} };
 const classById = (id) => klass.list.find((c) => c.id === id);
 const currentClass = () => classById(ui.classId);
 const studentsOf = (cid) => klass.students[cid] || [];
@@ -430,7 +430,7 @@ async function loadClasses() {
       const c = await cloudClient();
       // lvl 2: mit Verknüpfung zu Vokaboom und Passwörtern, 1: ohne Passwörter, 0: ohne beides (älteres SQL-Skript)
       const get = (lvl) => Promise.all([
-        c.from('einmaleins_classes').select(`id,name,settings,created_at${lvl ? ',vokaboom_class' : ''}${lvl > 1 ? ',class_pw' : ''}`).order('created_at'),
+        c.from('einmaleins_classes').select(`id,name,settings,created_at,teacher_id${lvl ? ',vokaboom_class' : ''}${lvl > 1 ? ',class_pw' : ''}`).order('created_at'),
         c.from('einmaleins_students').select(`id,class_id,first_name,last_initial,username,pics,created_at${lvl ? ',vokaboom_id' : ''}${lvl > 1 ? ',pw' : ''}`).order('first_name'),
       ]);
       const cfgDone = loadCardCfg(); // Kärtchen-Einstellungen (gleich wie in Vokaboom)
@@ -450,6 +450,7 @@ async function loadClasses() {
       klass.students = {};
       (st.data || []).forEach((s) => { (klass.students[s.class_id] = klass.students[s.class_id] || []).push(s); });
       await loadVokaboom();
+      klass.team = {};
       klass.loaded = true; klass.error = '';
     } catch (e) { klass.error = cloudErrorText(e); } finally { klass.loading = null; }
   })();
@@ -617,6 +618,186 @@ function classErrorText(e) {
   return cloudErrorText(e);
 }
 
+/* =========================================================
+   Klasse mit weiteren Lehrpersonen teilen
+   Wem die Klasse gehört, lädt per E-Mail-Adresse ein (Einladungslink, 30 Tage gültig, nur für genau dieses Konto).
+   Eingeladene dürfen alles ausser: Klasse löschen, einladen, entfernen. (SQL: supabase/einmaleins.sql)
+   ========================================================= */
+const classMine = (c) => !c.teacher_id || c.teacher_id === cloud.uid;
+// dieses Tool, das andere Tool, und: Gibt es zu dieser Klasse eine verbundene Klasse im anderen Tool?
+const TEAM = { rpc: 'einmaleins', me: 'Teilmal', other: 'Vokaboom', linked: (c) => !!c.vokaboom_class };
+const INVITE_KEY = 'teilmal.invite';
+const inviteUrl = (tok) => `${siteUrl()}#invite=${tok}`;
+function teamErrorText(e) {
+  const m = String(e?.message || e || '');
+  if (/bad_email/.test(m)) return 'Das ist keine gültige E-Mail-Adresse.';
+  if (/own_email/.test(m)) return 'Das ist deine eigene Adresse.';
+  if (/already_member/.test(m)) return 'Diese Lehrperson ist schon in der Klasse.';
+  if (/too_many/.test(m)) return 'Es sind schon 10 Einladungen offen. Zieh zuerst eine zurück.';
+  if (/wrong_email/.test(m)) return 'Diese Einladung gilt für eine andere E-Mail-Adresse.';
+  if (/invite_used/.test(m)) return 'Diese Einladung wurde schon benutzt.';
+  if (/invite_expired/.test(m)) return 'Diese Einladung ist abgelaufen. Bitte lass dich neu einladen.';
+  if (/invite_unknown/.test(m)) return 'Diese Einladung gibt es nicht mehr.';
+  if (/not_allowed/.test(m)) return 'Das darf nur die Lehrperson, der die Klasse gehört.';
+  if (/_(invite_|class_team|team_remove)|could not find|PGRST202/i.test(`${m} ${e?.code || ''}`)) return 'Dafür zuerst das SQL-Skript dieses Tools in Supabase nochmals ausführen.';
+  return typeof classErrorText === 'function' ? classErrorText(e) : cloudErrorText(e);
+}
+async function loadTeam(cid, force = false) {
+  if (!force && klass.team[cid] && klass.team[cid] !== 'error') return;
+  klass.team[cid] = 'loading';
+  try {
+    const c = await cloudClient();
+    const { data, error } = await c.rpc(`${TEAM.rpc}_class_team`, { p_class: cid });
+    if (error) throw error;
+    klass.team[cid] = data || { teachers: [], invites: [] };
+  } catch (e) { klass.team[cid] = { error: teamErrorText(e) }; }
+  if (ui.view === 'class' && klass.tab === 'kids' && currentClass()?.id === cid) render();
+}
+function classTeamHTML(c) {
+  const t = klass.team[c.id];
+  if (!t) { loadTeam(c.id); }
+  const mine = classMine(c);
+  let body;
+  if (!t || t === 'loading') body = '<p class="muted small"><span class="spinner"></span> Wird geladen …</p>';
+  else if (t.error) body = `<p class="muted small">${esc(t.error)}</p>`;
+  else {
+    const row = (email, tag, btn = '') => `<li class="team-row"><span class="team-who">${icon('user')}<span>${esc(email || '–')}</span>${tag ? `<span class="pill">${tag}</span>` : ''}</span>${btn}</li>`;
+    body = `<ul class="team-list">
+      ${row(t.owner?.email, t.owner?.me ? 'du · Klasse gehört dir' : 'Klasse gehört ihr/ihm')}
+      ${(t.teachers || []).map((x) => row(x.email, x.me ? 'du' : '', mine ? `<button class="btn small ghost" data-action="team-remove" data-id="${x.id}" data-cls="${c.id}">Entfernen</button>` : x.me ? `<button class="btn small ghost" data-action="team-leave" data-id="${x.id}" data-cls="${c.id}">Klasse verlassen</button>` : '')).join('')}
+      ${(t.invites || []).map((x) => `<li class="team-row pending"><span class="team-who">${icon('mail')}<span>${esc(x.email)}</span><span class="pill">eingeladen – noch nicht angenommen</span></span>
+        <span class="row"><button class="btn small secondary" data-action="team-invite-show" data-email="${esc(x.email)}" data-token="${esc(x.token)}" data-cls="${c.id}">Link nochmals</button><button class="btn small ghost" data-action="team-invite-del" data-token="${esc(x.token)}" data-cls="${c.id}">Zurückziehen</button></span></li>`).join('')}
+    </ul>`;
+  }
+  return `<div class="panel team-panel">
+    <div class="stats-head"><h2>Lehrpersonen dieser Klasse</h2>${mine ? `<button class="btn small primary" data-action="team-invite" data-cls="${c.id}">${icon('plus')} Lehrperson einladen</button>` : ''}</div>
+    <p class="hint">${mine ? 'Eingeladene Lehrpersonen sehen die Übersicht und können Kinder, Reihen und Spielsperren verwalten. Löschen und einladen kannst nur du.' : 'Diese Klasse wurde mit dir geteilt. Du kannst alles verwalten ausser die Klasse löschen und weitere Lehrpersonen einladen.'}</p>
+    ${body}
+  </div>`;
+}
+/** Fenster: E-Mail-Adresse eingeben */
+function openTeamInvite(cid) {
+  const c = klass.list.find((x) => x.id === cid); if (!c) return;
+  openModal(`<header class="modal-head"><h2>Lehrperson einladen</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="Schließen">${icon('x')}</button></header>
+    <form id="team-form" class="modal-body" autocomplete="off">
+      <p>Wen möchtest du zur Klasse <strong>${esc(c.name)}</strong> einladen?</p>
+      <label class="field" for="team-email"><span class="label">E-Mail-Adresse der Lehrperson</span>
+        <input id="team-email" type="email" inputmode="email" required placeholder="vorname.name@schule.ch"></label>
+      ${typeof toolBoth === 'function' && toolBoth() && TEAM.linked(c) ? `<label class="switch"><input type="checkbox" id="team-both"><span>Auch in ${TEAM.other} einladen<small>Die Klasse ist mit ${TEAM.other} verbunden. Angehakt betreut die Lehrperson sie in beiden Tools mit, sonst nur in ${TEAM.me}.</small></span></label>` : ''}
+      <p class="small muted">Sie bekommt einen Einladungslink. Hat sie noch kein Konto, kann sie mit genau dieser Adresse eines erstellen.</p>
+      <p class="form-error" id="team-error" role="alert"></p>
+      <div class="row end"><button type="button" class="btn ghost" data-action="close-modal">Abbrechen</button><button class="btn primary" type="submit">Einladung erstellen</button></div>
+    </form>`, { label: 'Lehrperson einladen', cls: 'team-modal' });
+  const f = $('#team-form');
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = $('#team-email').value.trim(), err = $('#team-error'), btn = f.querySelector('[type="submit"]');
+    btn.disabled = true; err.textContent = '';
+    try {
+      const cl = await cloudClient();
+      const both = !!$('#team-both')?.checked;
+      const { data, error } = await cl.rpc(`${TEAM.rpc}_invite_create`, { p_class: cid, p_email: email, p_both: both });
+      if (error) throw error;
+      loadTeam(cid, true);
+      openTeamInviteLink(cid, email, data, both);
+    } catch (ex) { err.textContent = teamErrorText(ex); btn.disabled = false; }
+  });
+  setTimeout(() => $('#team-email')?.focus(), 60);
+}
+/** Fenster: Einladung verschicken (eigenes Mailprogramm) oder Link kopieren */
+function openTeamInviteLink(cid, email, token, both = false) {
+  const c = klass.list.find((x) => x.id === cid); if (!c || !token) return;
+  const url = inviteUrl(token);
+  const where = both ? `${TEAM.me} und ${TEAM.other}` : TEAM.me;
+  const subject = `Einladung zur Klasse ${c.name} in ${where}`;
+  const text = `Hallo\n\nIch lade dich ein, in ${where} mit mir die Klasse «${c.name}» zu betreuen.\n\nKlick auf diesen Link und melde dich mit der Adresse ${email} an (oder erstelle damit ein Konto):\n${url}\n\nDer Link gilt 30 Tage.\n\nLiebe Grüsse`;
+  const mailto = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
+  openModal(`<header class="modal-head"><h2>Einladung verschicken</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="Schließen">${icon('x')}</button></header>
+    <div class="modal-body">
+      <p>Die Einladung für <strong>${esc(email)}</strong> ist bereit${both ? ` (für ${TEAM.me} und ${TEAM.other})` : ''}. Schick sie jetzt ab:</p>
+      <div class="row"><a class="btn primary" href="${esc(mailto)}">${icon('mail')} E-Mail schreiben</a><button type="button" class="btn secondary" data-action="team-copy" data-url="${esc(url)}">${icon('copy')} Link kopieren</button></div>
+      <p class="small muted">„E-Mail schreiben“ öffnet dein Mailprogramm mit fertigem Text – du musst nur noch senden. Der Link gilt 30 Tage und nur für das Konto mit dieser Adresse.</p>
+      <input class="invite-link" type="text" readonly value="${esc(url)}" aria-label="Einladungslink" onclick="this.select()">
+      <div class="row end"><button type="button" class="btn ghost" data-action="close-modal">Fertig</button></div>
+    </div>`, { label: 'Einladung verschicken', cls: 'team-modal' });
+}
+async function teamRemove(cid, tid, leave = false) {
+  try {
+    const cl = await cloudClient();
+    const { error } = await cl.rpc(`${TEAM.rpc}_team_remove`, { p_class: cid, p_teacher: tid });
+    if (error) throw error;
+    if (leave) { klass.loaded = false; ui.view = 'classes'; toast('Du hast die Klasse verlassen.'); await loadClasses(); render(); return; }
+    toast('Lehrperson entfernt.'); loadTeam(cid, true);
+  } catch (e) { toast(teamErrorText(e), 'bad'); }
+}
+async function teamInviteDelete(cid, token) {
+  try {
+    const cl = await cloudClient();
+    const { error } = await cl.rpc(`${TEAM.rpc}_invite_delete`, { p_token: token });
+    if (error) throw error;
+    toast('Einladung zurückgezogen.'); loadTeam(cid, true);
+  } catch (e) { toast(teamErrorText(e), 'bad'); }
+}
+function teamCopy(text) {
+  const done = () => toast('Link kopiert.');
+  const fallback = () => { const el = document.querySelector('.invite-link'); if (el) { el.select(); try { document.execCommand('copy'); done(); } catch { /* von Hand kopieren */ } } };
+  try { navigator.clipboard.writeText(text).then(done, fallback); } catch { fallback(); }
+}
+/* ---------- Einladung annehmen: …#invite=<Schlüssel> ---------- */
+function inviteFromHash() {
+  const m = location.hash.match(/^#invite=([0-9a-f-]{36})$/i);
+  if (!m) return false;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch { /* */ }
+  try { localStorage.setItem(INVITE_KEY, m[1]); } catch { /* */ }
+  render();
+  inviteTry();
+  return true;
+}
+let inviteBusy = false;
+async function inviteTry() {
+  let tok = '';
+  try { tok = localStorage.getItem(INVITE_KEY) || ''; } catch { /* */ }
+  if (!tok || inviteBusy || !cloudConfigured()) return;
+  const drop = () => { try { localStorage.removeItem(INVITE_KEY); } catch { /* */ } };
+  if (isKid()) { drop(); toast('Dieser Link ist für Lehrpersonen. Du bist als Kind angemeldet.'); return; }
+  inviteBusy = true;
+  try {
+    const cl = await cloudClient();
+    if (!cloud.uid) {
+      if (SSO.teacherSignedIn(AUTH_KEY)) return; // Anmeldung wird gerade wiederhergestellt: kommt gleich nochmal
+      const { data: info } = await cl.rpc(`${TEAM.rpc}_invite_info`, { p_token: tok });
+      if (!info) { drop(); toast('Diese Einladung gibt es nicht mehr.', 'bad'); return; }
+      if (info.state !== 'open') { drop(); toast(info.state === 'used' ? 'Diese Einladung wurde schon benutzt.' : 'Diese Einladung ist abgelaufen.', 'bad'); return; }
+      openModal(`<header class="modal-head"><h2>Einladung zur Klasse ${esc(info.class)}</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="Schließen">${icon('x')}</button></header>
+        <div class="modal-body">
+          <p>Du wurdest eingeladen, in ${info.both ? `${TEAM.me} und ${TEAM.other}` : TEAM.me} die Klasse <strong>${esc(info.class)}</strong> mitzubetreuen.</p>
+          <p>Die Einladung gilt für <strong>${esc(info.email)}</strong>. Melde dich mit dieser Adresse an – oder erstelle damit ein Konto.</p>
+          <div class="row"><button type="button" class="btn primary" data-action="login" data-mode="login">Anmelden</button><button type="button" class="btn secondary" data-action="login" data-mode="create">Konto erstellen</button></div>
+          <p class="small muted">Nach dem Anmelden wirst du automatisch zur Klasse hinzugefügt.</p>
+        </div>`, { label: 'Einladung', cls: 'team-modal' });
+      return;
+    }
+    const { data, error } = await cl.rpc(`${TEAM.rpc}_invite_accept`, { p_token: tok });
+    if (error) {
+      if (/wrong_email/.test(error.message || '')) {
+        const { data: info } = await cl.rpc(`${TEAM.rpc}_invite_info`, { p_token: tok });
+        openModal(`<header class="modal-head"><h2>Andere E-Mail-Adresse</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="Schließen">${icon('x')}</button></header>
+          <div class="modal-body"><p>Die Einladung${info?.class ? ` zur Klasse <strong>${esc(info.class)}</strong>` : ''} gilt für <strong>${esc(info?.email || 'eine andere Adresse')}</strong>. Du bist als <strong>${esc(cloud.user)}</strong> angemeldet.</p>
+          <p>Melde dich ab und mit der richtigen Adresse wieder an – die Einladung bleibt solange gespeichert.</p>
+          <div class="row end"><button type="button" class="btn ghost" data-action="invite-forget">Einladung verwerfen</button><button type="button" class="btn primary" data-action="close-modal">Verstanden</button></div></div>`, { label: 'Einladung', cls: 'team-modal' });
+        return;
+      }
+      drop(); toast(teamErrorText(error), 'bad'); return;
+    }
+    drop();
+    closeModal(true);
+    klass.loaded = false; await loadClasses();
+    toast(data?.already ? `Du bist schon in der Klasse „${data.name}“.` : `Willkommen! Du betreust jetzt die Klasse „${data?.name || ''}“ mit${data?.other ? ` – auch in ${TEAM.other}` : ''}.`);
+    if (data?.class_id && klass.list.some((x) => x.id === data.class_id)) { ui.classId = data.class_id; klass.tab = 'kids'; go('class'); } else render();
+  } catch (e) { /* offline: beim nächsten Laden nochmals */ }
+  finally { inviteBusy = false; }
+}
+
 function openClasses() {
   if (!cloud.uid) { toast('Für Klassen brauchst du ein Konto. Melde dich zuerst an.'); openLogin(); return; }
   closeModal(true);
@@ -651,7 +832,7 @@ function renderClasses() {
         return `<li class="lib-item"><button class="lib-open" data-action="class-open" data-id="${c.id}">
             <span class="class-badge" aria-hidden="true">${esc(c.name.slice(0, 3))}</span>
             <span class="lib-text"><strong>${esc(c.name)}</strong><small>${n} ${n === 1 ? 'Kind' : 'Kinder'} · ${esc(r)}${c.vokaboom_class && vbClassById(c.vokaboom_class) ? ' <span class="vb-tag">mit Vokaboom verbunden</span>' : ''}</small></span></button>
-          <button class="icon-btn subtle" data-action="class-delete" data-id="${c.id}" aria-label="Klasse „${esc(c.name)}“ löschen" title="Löschen">${icon('trash')}</button></li>`;
+          ${classMine(c) ? `<button class="icon-btn subtle" data-action="class-delete" data-id="${c.id}" aria-label="Klasse „${esc(c.name)}“ löschen" title="Löschen">${icon('trash')}</button>` : '<span class="pill shared-pill">mit dir geteilt</span>'}</li>`;
       }).join('')}</ul>` : '<p class="empty">Noch keine Klasse. Lege links deine erste Klasse an.</p>';
   v.innerHTML = `<section class="classes-view">
     <div class="mode-bar"><h1 class="mode-title">Meine Klassen</h1></div>
@@ -702,7 +883,7 @@ function renderClass() {
   if (!klass.loaded) { v.innerHTML = '<p class="muted"><span class="spinner"></span> Wird geladen …</p>'; loadClasses().then(() => { if (ui.view === 'class') render(); autoSyncVokaboom(); }); return; }
   if (!c) { ui.view = 'classes'; render(); return; }
   const kids = studentsOf(c.id);
-  const body = klass.tab === 'kids' ? classKidsHTML(c, kids) : klass.tab === 'settings' ? classSettingsHTML(c) + classLockNoteHTML(c) : klass.tab === 'cards' ? classCardsHTML(c, kids) : classOverviewHTML(c, kids);
+  const body = klass.tab === 'kids' ? classKidsHTML(c, kids) + classTeamHTML(c) : klass.tab === 'settings' ? classSettingsHTML(c) + classLockNoteHTML(c) : klass.tab === 'cards' ? classCardsHTML(c, kids) : classOverviewHTML(c, kids);
   v.innerHTML = `<section class="class-view">
     <div class="mode-bar class-bar">
       <h1 class="mode-title">${esc(c.name)}</h1>
@@ -1664,6 +1845,13 @@ const classActions = {
   classes: () => openClasses(),
   'class-open': (el) => openClass(el.dataset.id),
   'class-tab': (el) => { klass.tab = el.dataset.tab; klass.confirm = ''; render(); if (klass.tab === 'overview') refreshStats(); },
+  'team-invite': (el) => openTeamInvite(el.dataset.cls),
+  'team-invite-show': (el) => openTeamInviteLink(el.dataset.cls, el.dataset.email, el.dataset.token),
+  'team-invite-del': (el) => teamInviteDelete(el.dataset.cls, el.dataset.token),
+  'team-remove': (el) => teamRemove(el.dataset.cls, el.dataset.id),
+  'team-leave': (el) => teamRemove(el.dataset.cls, el.dataset.id, true),
+  'team-copy': (el) => teamCopy(el.dataset.url),
+  'invite-forget': () => { try { localStorage.removeItem(INVITE_KEY); } catch { /* */ } closeModal(true); },
   'class-delete': (el) => { klass.confirm = el.dataset.id; render(); },
   'class-delete-no': () => { klass.confirm = ''; render(); },
   'class-delete-yes': (el) => deleteClass(el.dataset.id),
