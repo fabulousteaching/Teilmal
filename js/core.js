@@ -56,6 +56,7 @@ const DEFAULT_SETTINGS = {
   autoCheck: true,       // prüfen, sobald genug Ziffern getippt sind
   sound: true,
   theme: 'auto',
+  autoRows: false,       // Reihen wurden nach dem Lernstand ausgewählt (beim Anmelden eines Kindes)
 };
 const emptyProg = () => ({ v: 1, q: 0, f: {}, days: {}, best: {}, base: {}, rl: {}, ra: [], time: 0, at: 0, coins: { c: 0, p: 0, earned: 0, spent: 0 } });
 let db = { settings: structuredClone(DEFAULT_SETTINGS), prog: emptyProg() };
@@ -168,6 +169,107 @@ function practiceSettings() {
     op: on.length > 1 ? 'mix' : on[0], avail, roundLen: cls?.roundLen || 20,
   };
 }
+
+/* ---------------- Reihen nach dem Lernstand auswählen ----------------
+   Beim Anmelden eines Kindes wählt Teilmal die Reihen selbst aus (das Kind kann es danach ändern):
+   – bis zu 3 Reihen zum Üben: zuerst die, die noch am meisten Mühe machen; fehlen welche, kommen neue dazu –
+     in der Reihenfolge, in der man das Einmaleins meist lernt (Kernreihen zuerst, 7er und 8er zuletzt);
+   – dazu 1 Reihe zum Wiederholen, wenn bei einer schon sicheren Reihe mehrere Rechnungen fällig sind
+     (sonst würden gelernte Reihen nie wiederholt);
+   – ganz am Anfang (noch kaum geübt) ein Kennenlern-Mix von leicht bis schwer, damit Teilmal schnell sieht, was schon sitzt. */
+const ROW_ORDER = [2, 10, 5, 1, 3, 4, 9, 6, 8, 7, 11, 20, 12, 15, 13, 14, 16, 19, 18, 17];
+const ROW_WHY = { muehe: 'macht noch Mühe', ueben: 'weiter üben', neu: 'neu', wdh: 'wiederholen', start: 'zum Kennenlernen', schwer: 'dranbleiben' };
+/** Lernstand einer Reihe: Anteil gesehener, sicherer und wackliger Rechnungen, fällige, mittlere Mühe */
+function rowStats(r, ps, prog = db.prog, allowed = null) {
+  // Eine Rechnung zählt zur «späteren» ihrer beiden Reihen (in der Lernreihenfolge): 4 · 7 gehört zur 7er-Reihe.
+  // Sonst sähe die 4er-Reihe schwierig aus, nur weil 4 · 7 noch Mühe macht.
+  const ord = (x) => { const i = ROW_ORDER.indexOf(x); return i < 0 ? 99 : i; };
+  const owner = (t) => { const f = [t.a, t.b].filter((x) => !allowed || allowed.includes(x)); return f.length ? f.reduce((x, y) => (ord(y) > ord(x) ? y : x)) : t.b; };
+  // «gesehen» zählt über die ganze Reihe (4 · 1 bis 4 · 10), Mühe und Sicherheit nur über die eigenen Rechnungen
+  const tasks = buildPool({ ...ps, reihen: [r] }).map((x) => makeTask(x.a, x.b, x.op));
+  const all = [...new Set(tasks.map((t) => t.key))], keys = [...new Set(tasks.filter((t) => owner(t) === r).map((t) => t.key))];
+  let seen = 0, sure = 0, weak = 0, due = 0, diff = 0, own = 0;
+  all.forEach((k) => { if (prog.f[k]?.n) seen++; });
+  keys.forEach((k) => {
+    const st = prog.f[k];
+    if (!st?.n) return;
+    own++; diff += difficulty(st);
+    const lv = levelOf(st);
+    if (lv === 'ok' || lv === 'top') sure++; else weak++;
+    if (st.d <= prog.q) due++;
+  });
+  const n = keys.length || 1;
+  return { r, seen: seen / (all.length || 1), sure: sure / n, weak: weak / n, due, diff: own ? diff / own : 0, seenN: seen };
+}
+/** Welche Reihen passen gerade? Liefert { rows, why: { Reihe: Grund } } oder null */
+function suggestRows(prog = db.prog, ps = practiceSettings(), allowed = null) {
+  const cls = typeof kidClassSettings === 'function' ? kidClassSettings() : null;
+  allowed = allowed || (cls?.reihen?.length ? cls.reihen : reihenFor(ps.big)).filter((r) => reihenFor(ps.big).includes(r));
+  if (!allowed.length) return null;
+  const ord = (r) => { const i = ROW_ORDER.indexOf(r); return i < 0 ? 99 : i; };
+  const byOrder = [...allowed].sort((x, y) => ord(x) - ord(y));
+  const st = allowed.map((r) => rowStats(r, ps, prog, allowed));
+  const why = {}, rows = [];
+  const add = (r, w) => { if (!rows.includes(r)) { rows.push(r); why[r] = w; } };
+  if (st.reduce((x, y) => x + y.seenN, 0) < 12) { // noch kaum geübt: Kennenlern-Mix von leicht bis schwer
+    const n = byOrder.length;
+    (n <= 4 ? byOrder : [0, 2, Math.floor(n / 2), n - 2].map((i) => byOrder[i])).forEach((r) => add(r, 'start'));
+  } else {
+    const mastered = (x) => x.seen >= 0.6 && x.sure >= 0.6 && x.weak <= 0.1;
+    // zuerst die Reihen, die Mühe machen (Fehler, langsam); dann die angefangenen in der Lernreihenfolge
+    const need = (x) => { const v = x.weak * 2 + x.diff; return v >= 0.15 ? v : 0; };
+    const learning = st.filter((x) => !mastered(x) && x.seen >= 0.25)
+      .sort((x, y) => need(y) - need(x) || ord(x.r) - ord(y.r));
+    learning.slice(0, 3).forEach((x) => add(x.r, need(x) ? 'muehe' : 'ueben'));
+    // neue Reihen in der Lernreihenfolge – aber wer schon eine schwierigere Reihe kann, bekommt zuerst die noch schwierigeren
+    // (die leichteren kann es dann vermutlich auch); die 1er-Reihe zuletzt
+    const top = Math.max(-1, ...st.filter(mastered).map((x) => ord(x.r)));
+    st.filter((x) => x.seen < 0.25)
+      .sort((x, y) => (ord(x.r) < top) - (ord(y.r) < top) || (x.r === 1) - (y.r === 1) || ord(x.r) - ord(y.r))
+      .forEach((x) => { if (rows.length < 3) add(x.r, 'neu'); });
+    // wiederholen: sichere Reihen mit mehreren fälligen Rechnungen (die 1er-Reihe nur, wenn sonst nichts da ist);
+    // bei gleich vielen fälligen zuerst die schwierigere. Sitzt schon alles, bis zu 3 Reihen, sonst 1.
+    const review = st.filter((x) => mastered(x) && x.due >= 3 && !rows.includes(x.r))
+      .sort((x, y) => (x.r === 1) - (y.r === 1) || y.due - x.due || ord(y.r) - ord(x.r));
+    review.slice(0, rows.length ? 1 : 3).forEach((x) => add(x.r, 'wdh'));
+    if (!rows.length) // alles sitzt: an den schwierigsten Reihen dranbleiben
+      [...st].sort((x, y) => y.diff - x.diff || ord(y.r) - ord(x.r)).slice(0, 3).forEach((x) => add(x.r, 'schwer'));
+    if (rows.length < 2) [...byOrder].reverse().forEach((r) => { if (rows.length < 2) add(r, 'schwer'); });
+  }
+  return { rows: rows.sort((x, y) => x - y), why };
+}
+/**
+ * Reihen fürs Kind automatisch auswählen (beim Anmelden; beim App-Start, wenn die letzte Auswahl über 3 Stunden her ist).
+ * Gibt die Lehrperson die Reihen fest vor, entscheidet sie. Liefert true, wenn neu ausgewählt wurde.
+ */
+function autoPickRows(force = false) {
+  if (typeof isKid !== 'function' || !isKid()) return false;
+  const cls = typeof kidClassSettings === 'function' ? kidClassSettings() : null;
+  if (cls && cls.choose === false) return false;
+  const s = db.settings;
+  if (!force && s.rowsAt && Date.now() - s.rowsAt < 3 * 3600e3) return false;
+  const sug = suggestRows();
+  if (!sug) return false;
+  Object.assign(s, { reihen: sug.rows, autoRows: true, rowsAt: Date.now(), rowsWhy: sug.why });
+  saveDB();
+  return true;
+}
+/** Nach einer Runde: Ist eine der ausgewählten Übungsreihen jetzt sicher, kommt eine neue dazu (nur bei automatischer Auswahl) */
+function autoRowsAfterRound() {
+  const s = db.settings;
+  if (!s.autoRows || typeof isKid !== 'function' || !isKid()) return null;
+  const ps = practiceSettings();
+  const cls = typeof kidClassSettings === 'function' ? kidClassSettings() : null;
+  const allowed = (cls?.reihen?.length ? cls.reihen : reihenFor(ps.big));
+  const done = ps.reihen.filter((r) => s.rowsWhy?.[r] !== 'wdh' && s.rowsWhy?.[r] !== 'schwer').map((r) => rowStats(r, ps, db.prog, allowed)).filter((x) => x.seen >= 0.6 && x.sure >= 0.6 && x.weak <= 0.1);
+  if (!done.length) return null;
+  const old = [...ps.reihen];
+  if (!autoPickRows(true)) return null;
+  const fresh = db.settings.reihen.filter((r) => !old.includes(r));
+  return fresh.length ? { done: done.map((x) => x.r), fresh } : null;
+}
+/** «2er-Reihe», «2er- und 5er-Reihe», «2er-, 5er- und 10er-Reihe» */
+const rowsTxt = (rows) => (rows.length === 1 ? `${rows[0]}er-Reihe` : `${rows.slice(0, -1).map((r) => `${r}er-`).join(', ')} und ${rows[rows.length - 1]}er-Reihe`);
 
 /* ---------------- Aufgaben ---------------- */
 const SIGN = () => (db.settings.sign === '×' ? '×' : '·');

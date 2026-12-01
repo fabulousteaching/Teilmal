@@ -64,6 +64,7 @@ function coinNoteAnswer(t) {
   const treppe = typeof ex === 'object' && ex.mode === 'reihen';
   const cls = typeof kidClassSettings === 'function' ? kidClassSettings() : null;
   if (cls && cls.choose === false && !treppe) return;
+  if (db.settings.autoRows && !treppe) return; // Teilmal hat die Reihen nach dem Lernstand ausgewählt – nicht das Kind
   const p = db.prog, now = Date.now(), sel = coinRows();
   rowLocksTidy(p);
   const easy = sel.every((r) => COIN_EASY_ROWS.includes(r));

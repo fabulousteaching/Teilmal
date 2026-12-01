@@ -243,8 +243,9 @@ function reihenPanelHTML() {
     </div>`}
     <div class="rp-head">
       <h2>${cls ? `${ps.big ? 'Grosses' : 'Kleines'} Einmaleins – deine Reihen` : 'Welche Reihen?'}</h2>
-      ${locked ? '<p class="hint">Deine Lehrperson hat die Reihen ausgewählt.</p>' : `<button type="button" class="chip" data-action="reihen-quick" data-q="${all ? 'none' : 'all'}">${all ? 'Nur eine' : 'Alle'}</button>`}
+      ${locked ? '<p class="hint">Deine Lehrperson hat die Reihen ausgewählt.</p>' : `<span class="rp-quick">${db.prog.q ? `<button type="button" class="chip ${db.settings.autoRows ? 'on' : ''}" data-action="reihen-auto" title="Teilmal wählt die Reihen nach deinem Lernstand aus">🎯 Für mich auswählen</button>` : ''}<button type="button" class="chip" data-action="reihen-quick" data-q="${all ? 'none' : 'all'}">${all ? 'Nur eine' : 'Alle'}</button></span>`}
     </div>
+    ${!locked && db.settings.autoRows && db.settings.rowsWhy ? `<p class="auto-rows-note">🎯 <b>Für dich ausgewählt</b> – nach deinem Lernstand: ${ps.reihen.map((r) => `<span class="arn"><b>${r}er</b> ${esc(ROW_WHY[db.settings.rowsWhy[r]] || '')}</span>`).join('')}<small>Du kannst andere Reihen antippen.</small></p>` : ''}
     <div class="reihen ${ps.big ? 'big' : ''}" role="group" aria-label="Reihen">
       ${reihenFor(ps.big).map((r) => {
         const ok = allowed.includes(r);

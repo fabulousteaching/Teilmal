@@ -101,8 +101,9 @@ async function kidStart(token, user, { fromCookie = false } = {}) {
   if (isKid()) kidForget(false); else saveDB.flush();
   Object.assign(kid, { token, username: user, first: '', initial: '', cls: '', settings: null, sent: '', status: 'ok', sso: fromCookie, vb: false });
   STORE_KEY = KID_DB_KEY;
-  db = { settings: { ...db.settings }, prog: emptyProg() };
+  db = { settings: { ...db.settings, rowsAt: 0 }, prog: emptyProg() };
   kidSaveSession();
+  kid.fresh = true; // frisch angemeldet: Reihen nach dem Lernstand auswählen
   await kidRefresh();
   if (isKid() && !fromCookie) { kid.sso = SSO.kid.set({ u: kid.username, tool: 'e', t: kid.token }); kidSaveSession(); }
 }
@@ -122,6 +123,8 @@ async function kidRefresh() {
   const localDirty = kid.sent !== progHash(local) && local.q > 0;
   db.prog = localDirty ? mergeProg(local, data.progress || {}) : cleanProg(data.progress || {});
   if (!localDirty) kid.sent = progHash(db.prog);
+  if (typeof autoPickRows === 'function') autoPickRows(!!kid.fresh); // Reihen nach dem Lernstand (beim Anmelden, sonst höchstens alle 3 Stunden)
+  kid.fresh = false;
   kid.status = 'ok';
   kidSaveSession();
   saveNow();

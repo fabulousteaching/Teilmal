@@ -258,6 +258,9 @@ function finishExercise() {
   // Bonus für eine gute Runde: ab 80 % richtig 2 Punkte, alles richtig 4 Punkte
   const bonus = ex.total >= 10 ? (ex.right === ex.total ? 4 : acc >= 0.8 ? 2 : 0) : 0;
   if (bonus) setTimeout(() => earnPoints(bonus, $('.result h2')), 700);
+  // automatische Reihenauswahl: Sitzt eine Übungsreihe jetzt, kommt eine neue dazu
+  const moved = m !== 'reihen' && typeof autoRowsAfterRound === 'function' ? autoRowsAfterRound() : null;
+  if (moved) setTimeout(() => toast(`🎉 Die ${rowsTxt(moved.done)} ${moved.done.length > 1 ? 'sitzen' : 'sitzt'}! Neu für dich: die ${rowsTxt(moved.fresh)}.`), 1400);
   const titles = ['Weiter üben!', 'Gut gemacht!', 'Sehr gut!', 'Hervorragend!'];
   const host = m === 'reihen' ? $('.reihe-layout') : $('#stage');
   host.innerHTML = `<div class="result">

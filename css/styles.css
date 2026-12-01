@@ -1500,3 +1500,12 @@ td.hard-chips { display: table-cell; }
 /* Spiele sperren: Text in Hell und Dunkel gut lesbar */
 .gl-game, .gl-kid-name, .gl-kids > summary { color: var(--ink); }
 .gl-game { border-color: var(--line-2); }
+
+/* Reihen nach dem Lernstand (Startseite) */
+.rp-quick { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.rp-quick .chip.on { background: var(--brand-wash); border-color: var(--brand); color: var(--brand-ink); }
+.auto-rows-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 2px 0 10px; padding: 8px 12px; border-radius: 14px; background: var(--brand-wash); color: var(--brand-ink); font-size: .9rem; }
+.auto-rows-note .arn { white-space: nowrap; color: var(--ink-2); }
+.auto-rows-note .arn b { color: var(--brand-ink); }
+.auto-rows-note .arn + .arn::before { content: '·'; margin-right: 8px; color: var(--ink-3); }
+.auto-rows-note small { flex-basis: 100%; color: var(--ink-3); }

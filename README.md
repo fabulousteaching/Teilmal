@@ -33,6 +33,13 @@ Oben auf der Startseite, bewusst einfach gehalten:
 
 - **Kleines Einmaleins** (Reihen 1 bis 10) oder **Grosses Einmaleins** (Reihen 1 bis 20, das kleine ist inbegriffen). Beim grossen Einmaleins rechnet man jede Reihe bis mal 10, also z. B. 1 · 17 bis 10 · 17.
 - **Reihen** antippen (oder „Alle“ / „Nur eine“).
+- **Reihen nach dem Lernstand (Kinder mit Login):** Beim Anmelden wählt Teilmal die Reihen selbst aus – nicht mehr alle, sondern die, die jetzt passen. Oben steht dann «🎯 Für dich ausgewählt – nach deinem Lernstand» mit dem Grund je Reihe; das Kind kann trotzdem andere Reihen antippen, und «🎯 Für mich auswählen» stellt die Auswahl wieder her.
+  - **Bis zu 3 Reihen zum Üben:** zuerst die, die noch am meisten Mühe machen (Fehler, deutlich langsamer als sonst – «macht noch Mühe»), dann angefangene Reihen («weiter üben»). Fehlen welche, kommen **neue** dazu – in der Reihenfolge, in der man das Einmaleins meist lernt: 2er, 10er, 5er, 1er, 3er, 4er, 9er, 6er, 8er, 7er (beim grossen Einmaleins danach 11er, 20er, 12er, 15er, 13er, 14er, 16er, 19er, 18er, 17er). Wer schon eine schwierigere Reihe sicher kann, bekommt zuerst die noch schwierigeren; die 1er-Reihe kommt zuletzt.
+  - **1 Reihe zum Wiederholen:** eine schon sichere Reihe, bei der mehrere Rechnungen fällig sind (sonst würden gelernte Reihen nie wiederholt). Sitzt alles, wiederholt das Kind bis zu 3 Reihen bzw. bleibt an den schwierigsten dran.
+  - **Ganz am Anfang** (noch kaum geübt) ein Kennenlern-Mix von leicht bis schwer (z. B. 2er, 5er, 4er, 8er), damit Teilmal schnell sieht, was schon sitzt.
+  - Eine Rechnung zählt dabei zur «späteren» ihrer beiden Reihen: 4 · 7 gehört zur 7er-Reihe – so sieht die 4er-Reihe nicht schwierig aus, nur weil 4 · 7 noch Mühe macht.
+  - **Nach jeder Runde:** Sitzt eine der Übungsreihen jetzt, kommt die nächste dazu («🎉 Die 4er-Reihe sitzt! Neu für dich: die 9er-Reihe»).
+  - Neu ausgewählt wird beim Anmelden und beim Öffnen der App, wenn die letzte Auswahl über 3 Stunden her ist. Gibt die Lehrperson die Reihen fest vor, entscheidet sie (keine automatische Auswahl). Bei automatischer Auswahl zählt die Reihensperre nicht – das Kind hat die Reihen ja nicht selbst gewählt (ausser auf der Reihen-Treppe).
 - **Aufgabenart** mit einem Symbol: **Mal** (·), **Geteilt** (:), **Lücken** (▢ · 8 = 56) oder **Gemischt**.
 - **Tauschaufgaben** sind immer automatisch dabei (7 · 8 und 8 · 7, beim Teilen 56 : 8 und 56 : 7).
 
