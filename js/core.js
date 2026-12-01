@@ -57,6 +57,7 @@ const DEFAULT_SETTINGS = {
   sound: true,
   theme: 'auto',
   autoRows: false,       // Reihen wurden nach dem Lernstand ausgewählt (beim Anmelden eines Kindes)
+  rowsPick: false,       // erstes Anmelden: noch keine Reihe ausgewählt, das Kind wählt zuerst
 };
 const emptyProg = () => ({ v: 1, q: 0, f: {}, days: {}, best: {}, base: {}, rl: {}, ra: [], time: 0, at: 0, coins: { c: 0, p: 0, earned: 0, spent: 0 } });
 let db = { settings: structuredClone(DEFAULT_SETTINGS), prog: emptyProg() };
@@ -219,7 +220,7 @@ function suggestRows(prog = db.prog, ps = practiceSettings(), allowed = null) {
     // zuerst die Reihen, die Mühe machen (Fehler, langsam); dann die angefangenen in der Lernreihenfolge
     const need = (x) => { const v = x.weak * 2 + x.diff; return v >= 0.15 ? v : 0; };
     const learning = st.filter((x) => !mastered(x) && x.seen >= 0.25)
-      .sort((x, y) => need(y) - need(x) || ord(x.r) - ord(y.r));
+      .sort((x, y) => need(y) - need(x) || (x.r === 1) - (y.r === 1) || ord(x.r) - ord(y.r)); // die 1er-Reihe nur, wenn sie Mühe macht
     learning.slice(0, 3).forEach((x) => add(x.r, need(x) ? 'muehe' : 'ueben'));
     // neue Reihen in der Lernreihenfolge – aber wer schon eine schwierigere Reihe kann, bekommt zuerst die noch schwierigeren
     // (die leichteren kann es dann vermutlich auch); die 1er-Reihe zuletzt
@@ -236,7 +237,7 @@ function suggestRows(prog = db.prog, ps = practiceSettings(), allowed = null) {
       [...st].sort((x, y) => y.diff - x.diff || ord(y.r) - ord(x.r)).slice(0, 3).forEach((x) => add(x.r, 'schwer'));
     if (rows.length < 2) [...byOrder].reverse().forEach((r) => { if (rows.length < 2) add(r, 'schwer'); });
   }
-  return { rows: rows.sort((x, y) => x - y), why };
+  return { rows: rows.sort((x, y) => x - y), why, start: Object.values(why).every((w) => w === 'start') };
 }
 /**
  * Reihen fürs Kind automatisch auswählen (beim Anmelden; beim App-Start, wenn die letzte Auswahl über 3 Stunden her ist).
@@ -247,12 +248,33 @@ function autoPickRows(force = false) {
   const cls = typeof kidClassSettings === 'function' ? kidClassSettings() : null;
   if (cls && cls.choose === false) return false;
   const s = db.settings;
+  // allererstes Anmelden (noch nie geübt): alle Reihen grau, das Kind wählt selbst aus, was es üben möchte
+  if (!db.prog.q) {
+    if (!force) return false;
+    Object.assign(s, { reihen: [], rowsPick: true, autoRows: false, rowsWhy: null, rowsAt: Date.now() });
+    saveDB();
+    return true;
+  }
   if (!force && s.rowsAt && Date.now() - s.rowsAt < 3 * 3600e3) return false;
   const sug = suggestRows();
-  if (!sug) return false;
-  Object.assign(s, { reihen: sug.rows, autoRows: true, rowsAt: Date.now(), rowsWhy: sug.why });
+  if (!sug || sug.start) return false; // noch zu wenig geübt: die eigene Auswahl des Kindes bleibt
+  Object.assign(s, { reihen: sug.rows, autoRows: true, rowsAt: Date.now(), rowsWhy: sug.why, rowsPick: false });
   saveDB();
   return true;
+}
+/** Muss das Kind zuerst Reihen auswählen? (erstes Anmelden, noch keine Reihe angetippt) */
+const mustPickRows = () => !!db.settings.rowsPick && typeof isKid === 'function' && isKid()
+  && !(typeof kidClassSettings === 'function' && kidClassSettings()?.choose === false);
+/** Üben/Spielen geht erst, wenn Reihen ausgewählt sind: Hinweis und zur Auswahl auf der Startseite */
+function pickRowsFirst() {
+  toast('👇 Wähle zuerst aus, welche Reihen du üben möchtest.');
+  if (ui.view !== 'home') go('home');
+  setTimeout(() => {
+    const el = document.querySelector('.reihen-panel');
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse');
+  }, 150);
 }
 /** Nach einer Runde: Ist eine der ausgewählten Übungsreihen jetzt sicher, kommt eine neue dazu (nur bei automatischer Auswahl) */
 function autoRowsAfterRound() {

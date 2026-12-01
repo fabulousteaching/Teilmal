@@ -59,6 +59,7 @@ function stopExercise() {
 }
 function openExercise(id) {
   if (!EXERCISE_BY_ID[id]) return;
+  if (typeof mustPickRows === 'function' && mustPickRows()) { pickRowsFirst(); return; }
   go('ex', { mode: id });
 }
 

@@ -236,8 +236,10 @@ function reihenPanelHTML() {
   const allowed = cls ? (cls.reihen?.length ? cls.reihen : reihenFor(ps.big)) : reihenFor(ps.big);
   const locked = cls && cls.choose === false;
   const modes = ps.avail.length > 1 ? [...ps.avail, 'mix'] : ps.avail;
-  const all = allowed.every((r) => ps.reihen.includes(r));
-  return `<div class="panel reihen-panel">
+  const pick = typeof mustPickRows === 'function' && mustPickRows(); // erstes Anmelden: alle grau, das Kind wählt
+  const sel = pick ? [] : ps.reihen;
+  const all = !pick && allowed.every((r) => ps.reihen.includes(r));
+  return `<div class="panel reihen-panel ${pick ? 'must-pick' : ''}">
     ${cls ? '' : `<div class="size-pick" role="radiogroup" aria-label="Welches Einmaleins?">
       ${[[false, 'Kleines Einmaleins', 'Reihen 1 bis 10'], [true, 'Grosses Einmaleins', 'Reihen 1 bis 20']].map(([big, t, sub]) => `<button type="button" class="size-btn ${big ? 'big' : ''}" data-action="set-size" data-big="${big}" role="radio" aria-checked="${ps.big === big}"><b>${t}</b><small>${sub}</small></button>`).join('')}
     </div>`}
@@ -245,15 +247,16 @@ function reihenPanelHTML() {
       <h2>${cls ? `${ps.big ? 'Grosses' : 'Kleines'} Einmaleins – deine Reihen` : 'Welche Reihen?'}</h2>
       ${locked ? '<p class="hint">Deine Lehrperson hat die Reihen ausgewählt.</p>' : `<span class="rp-quick">${db.prog.q ? `<button type="button" class="chip ${db.settings.autoRows ? 'on' : ''}" data-action="reihen-auto" title="Teilmal wählt die Reihen nach deinem Lernstand aus">🎯 Für mich auswählen</button>` : ''}<button type="button" class="chip" data-action="reihen-quick" data-q="${all ? 'none' : 'all'}">${all ? 'Nur eine' : 'Alle'}</button></span>`}
     </div>
-    ${!locked && db.settings.autoRows && db.settings.rowsWhy ? `<p class="auto-rows-note">🎯 <b>Für dich ausgewählt</b> – nach deinem Lernstand: ${ps.reihen.map((r) => `<span class="arn"><b>${r}er</b> ${esc(ROW_WHY[db.settings.rowsWhy[r]] || '')}</span>`).join('')}<small>Du kannst andere Reihen antippen.</small></p>` : ''}
+    ${pick ? '<p class="pick-rows-note">👇 <b>Wähle zuerst aus, welche Reihen du üben möchtest.</b> Tippe eine oder mehrere Reihen an.</p>' : ''}
+    ${!locked && !pick && db.settings.autoRows && db.settings.rowsWhy ? `<p class="auto-rows-note">🎯 <b>Für dich ausgewählt</b> – nach deinem Lernstand: ${ps.reihen.map((r) => `<span class="arn"><b>${r}er</b> ${esc(ROW_WHY[db.settings.rowsWhy[r]] || '')}</span>`).join('')}<small>Du kannst andere Reihen antippen.</small></p>` : ''}
     <div class="reihen ${ps.big ? 'big' : ''}" role="group" aria-label="Reihen">
       ${reihenFor(ps.big).map((r) => {
         const ok = allowed.includes(r);
-        return `<button type="button" class="reihe r${((r - 1) % 10) + 1} ${r > 10 ? 'gross' : ''}" data-action="toggle-reihe" data-r="${r}" aria-pressed="${ps.reihen.includes(r)}" ${!ok || locked ? 'disabled' : ''} aria-label="${r}er-Reihe"><b>${r}</b><small>er</small></button>`;
+        return `<button type="button" class="reihe r${((r - 1) % 10) + 1} ${r > 10 ? 'gross' : ''}" data-action="toggle-reihe" data-r="${r}" aria-pressed="${sel.includes(r)}" ${!ok || locked ? 'disabled' : ''} aria-label="${r}er-Reihe"><b>${r}</b><small>er</small></button>`;
       }).join('')}
     </div>
     ${modes.length > 1 ? opPickHTML('set-op') : ''}
-    ${(() => { if (typeof coinLock !== 'function') return ''; const L = coinLock(ps.reihen); return L.rows.length || L.teacher ? `<p class="coin-lock-note">🔒 ${esc(coinLockText(L))}</p>` : ''; })()}
+    ${(() => { if (typeof coinLock !== 'function' || pick) return ''; const L = coinLock(ps.reihen); return L.rows.length || L.teacher ? `<p class="coin-lock-note">🔒 ${esc(coinLockText(L))}</p>` : ''; })()}
   </div>`;
 }
 /** Knöpfe Mal · Geteilt · Lücken · Gemischt (nur die erlaubten). action: set-op (Startseite) oder game-op (Spiel) */

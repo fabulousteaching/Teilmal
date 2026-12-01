@@ -1509,3 +1509,12 @@ td.hard-chips { display: table-cell; }
 .auto-rows-note .arn b { color: var(--brand-ink); }
 .auto-rows-note .arn + .arn::before { content: '·'; margin-right: 8px; color: var(--ink-3); }
 .auto-rows-note small { flex-basis: 100%; color: var(--ink-3); }
+
+/* Erstes Anmelden: noch keine Reihe ausgewählt */
+.pick-rows-note { margin: 2px 0 10px; padding: 9px 12px; border-radius: 14px; background: var(--sun-wash); color: #6b4a00; font-size: .92rem; }
+.reihen-panel.must-pick .reihe:not(:disabled) { animation: pick-hint 2.4s ease-in-out infinite; }
+.reihen-panel.must-pick .reihe:nth-child(2n) { animation-delay: .3s; }
+@keyframes pick-hint { 0%, 70%, 100% { transform: none; } 80% { transform: translateY(-3px); } }
+.reihen-panel.pulse { animation: rp-pulse 1.2s ease 2; }
+@keyframes rp-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--sun) 55%, transparent), var(--shadow-card); } }
+@media (prefers-reduced-motion: reduce) { .reihen-panel.must-pick .reihe { animation: none !important; } }

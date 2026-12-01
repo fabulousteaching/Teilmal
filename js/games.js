@@ -554,6 +554,7 @@ async function startRunner3D() {
 }
 async function startGameNow() {
   if (game.paying) return;
+  if (typeof mustPickRows === 'function' && mustPickRows()) { pickRowsFirst(); return; }
   if (gameLocked(ui.game)) { toast('🔒 Dieses Spiel ist gerade gesperrt.', 'bad'); go('home'); return; }
   if (!gamesFree() && kidWallet() && typeof w3PayGame === 'function') {
     // ein Konto: mit den Münzen aus der Datenbank bezahlen (offline: mit denen auf dem Gerät)

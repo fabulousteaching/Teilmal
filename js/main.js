@@ -36,17 +36,19 @@ const actions = {
   },
   'toggle-reihe': (el) => {
     const r = +el.dataset.r;
-    const cur = new Set(practiceSettings().reihen);
+    const first = typeof mustPickRows === 'function' && mustPickRows();
+    const cur = new Set(first ? [] : practiceSettings().reihen);
     if (cur.has(r)) { if (cur.size > 1) cur.delete(r); else { toast('Mindestens eine Reihe muss dabei sein.'); return; } } else cur.add(r);
     db.settings.reihen = [...cur].sort((a, b) => a - b);
     db.settings.autoRows = false; // selbst gewählt
+    db.settings.rowsPick = false;
     saveDB(); refreshReihenPanel();
   },
   'reihen-auto': () => {
     if (typeof autoPickRows === 'function' && autoPickRows(true)) { refreshReihenPanel(); toast(`🎯 Für dich ausgewählt: ${rowsTxt(db.settings.reihen)}.`); }
     else {
       const sug = suggestRows();
-      if (sug) { Object.assign(db.settings, { reihen: sug.rows, autoRows: true, rowsAt: Date.now(), rowsWhy: sug.why }); saveDB(); refreshReihenPanel(); toast(`🎯 Für dich ausgewählt: ${rowsTxt(sug.rows)}.`); }
+      if (sug) { Object.assign(db.settings, { reihen: sug.rows, autoRows: true, rowsAt: Date.now(), rowsWhy: sug.why, rowsPick: false }); saveDB(); refreshReihenPanel(); toast(`🎯 Für dich ausgewählt: ${rowsTxt(sug.rows)}.`); }
     }
   },
   'reihen-quick': (el) => {
@@ -54,7 +56,7 @@ const actions = {
     const cls = typeof kidClassSettings === 'function' ? kidClassSettings() : null;
     const allowed = cls?.reihen?.length ? cls.reihen : reihenFor(ps.big);
     db.settings.reihen = el.dataset.q === 'none' ? [allowed.find((r) => r >= 2) || allowed[0]] : [...allowed];
-    db.settings.autoRows = false;
+    db.settings.autoRows = false; db.settings.rowsPick = false;
     saveDB(); refreshReihenPanel();
   },
   'set-op': (el) => { db.settings.op = el.dataset.op; saveDB(); refreshReihenPanel(); },
