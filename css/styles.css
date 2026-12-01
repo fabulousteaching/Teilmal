@@ -1518,3 +1518,14 @@ td.hard-chips { display: table-cell; }
 .reihen-panel.pulse { animation: rp-pulse 1.2s ease 2; }
 @keyframes rp-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--sun) 55%, transparent), var(--shadow-card); } }
 @media (prefers-reduced-motion: reduce) { .reihen-panel.must-pick .reihe { animation: none !important; } }
+/* Klasse teilen: Lehrpersonen der Klasse */
+.team-panel { margin-top: 1rem; }
+.team-list { list-style: none; margin: .4rem 0 0; padding: 0; display: grid; gap: .45rem; }
+.team-row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; padding: .55rem .75rem; border-radius: 12px; background: var(--paper-2, rgba(127,127,127,.08)); }
+.team-row.pending { border: 1px dashed color-mix(in srgb, currentColor 25%, transparent); background: transparent; }
+.team-who { display: inline-flex; align-items: center; gap: .5rem; flex-wrap: wrap; min-width: 0; }
+.team-who > span:first-of-type { font-weight: 600; overflow-wrap: anywhere; }
+.shared-pill { font-size: .75rem; }
+.invite-link { width: 100%; font-size: .85rem; margin: .4rem 0; }
+.team-modal .modal-body { display: grid; gap: .7rem; }
+.team-modal .row.end { justify-content: flex-end; }

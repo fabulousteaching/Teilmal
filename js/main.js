@@ -160,7 +160,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && ui.modal) { e.preventDefault(); closeModal(); }
 });
-window.addEventListener('hashchange', () => { if (typeof liveFromHash === 'function' && liveFromHash()) return; kidLoginFromHash(); });
+window.addEventListener('hashchange', () => { if (typeof liveFromHash === 'function' && liveFromHash()) return; if (typeof inviteFromHash === 'function' && inviteFromHash()) return; kidLoginFromHash(); });
 
 function init() {
   kidLoadSession();
@@ -169,6 +169,7 @@ function init() {
   render();
   cloudInit().finally(async () => {
     if (typeof liveFromHash === 'function' && liveFromHash()) return; // Live-Spiel über QR-Code
+    if (typeof inviteFromHash === 'function' && inviteFromHash()) return; // Einladung in eine Klasse
     const handled = await kidLoginFromHash();
     if (handled) return;
     const before = kid.token;

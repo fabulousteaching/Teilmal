@@ -108,25 +108,71 @@ grant select, delete on public.einmaleins_students to authenticated;
 grant update (first_name, last_initial, pics, pw) on public.einmaleins_students to authenticated;
 grant select on public.einmaleins_progress to authenticated;
 
+-- Weitere Lehrpersonen einer Klasse (eingeladen von der Lehrperson, der die Klasse gehört).
+-- Sie dürfen alles ausser: die Klasse löschen, Lehrpersonen einladen oder entfernen.
+create table if not exists public.einmaleins_class_teachers (
+  class_id uuid not null references public.einmaleins_classes (id) on delete cascade,
+  teacher_id uuid not null references auth.users (id) on delete cascade,
+  added_at timestamptz not null default now(),
+  primary key (class_id, teacher_id)
+);
+create index if not exists einmaleins_class_teachers_teacher on public.einmaleins_class_teachers (teacher_id);
+-- Einladungen: Der Link (token) gilt 30 Tage und nur für das Konto mit genau dieser E-Mail-Adresse.
+create table if not exists public.einmaleins_class_invites (
+  token uuid primary key default gen_random_uuid(),
+  class_id uuid not null references public.einmaleins_classes (id) on delete cascade,
+  email text not null check (char_length(email) between 3 and 200),
+  created_by uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  accepted_at timestamptz,
+  accepted_by uuid references auth.users (id) on delete set null
+);
+create index if not exists einmaleins_class_invites_class on public.einmaleins_class_invites (class_id);
+-- Einladung gilt auch für die verbundene Klasse im anderen Tool (Vokaboom), wenn es eine gibt
+alter table public.einmaleins_class_invites add column if not exists both_tools boolean not null default false;
+alter table public.einmaleins_class_teachers enable row level security; -- keine Policies: nur über die Funktionen unten
+alter table public.einmaleins_class_invites enable row level security;  -- keine Policies: nur über die Funktionen unten
+revoke all on public.einmaleins_class_teachers, public.einmaleins_class_invites from anon, authenticated;
+
+-- Darf die angemeldete Lehrperson mit dieser Klasse arbeiten? (ihr gehört die Klasse, oder sie wurde eingeladen)
+create or replace function public.einmaleins_class_can(p_class uuid)
+returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.einmaleins_classes c where c.id = p_class and c.teacher_id = (select auth.uid()))
+      or exists (select 1 from public.einmaleins_class_teachers t where t.class_id = p_class and t.teacher_id = (select auth.uid()));
+$$;
+revoke execute on function public.einmaleins_class_can(uuid) from public, anon;
+grant execute on function public.einmaleins_class_can(uuid) to authenticated;
+
 drop policy if exists "einmaleins klassen eigene" on public.einmaleins_classes;
-create policy "einmaleins klassen eigene" on public.einmaleins_classes for all to authenticated
-  using ((select auth.uid()) = teacher_id) with check ((select auth.uid()) = teacher_id);
+drop policy if exists "einmaleins klassen lesen" on public.einmaleins_classes;
+drop policy if exists "einmaleins klassen anlegen" on public.einmaleins_classes;
+drop policy if exists "einmaleins klassen ändern" on public.einmaleins_classes;
+drop policy if exists "einmaleins klassen löschen" on public.einmaleins_classes;
+-- lesen und ändern: eigene Klassen und Klassen, zu denen man eingeladen wurde; anlegen und löschen: nur eigene
+create policy "einmaleins klassen lesen" on public.einmaleins_classes for select to authenticated
+  using ((select auth.uid()) = teacher_id or public.einmaleins_class_can(id));
+create policy "einmaleins klassen anlegen" on public.einmaleins_classes for insert to authenticated
+  with check ((select auth.uid()) = teacher_id);
+create policy "einmaleins klassen ändern" on public.einmaleins_classes for update to authenticated
+  using ((select auth.uid()) = teacher_id or public.einmaleins_class_can(id))
+  with check ((select auth.uid()) = teacher_id or public.einmaleins_class_can(id));
+create policy "einmaleins klassen löschen" on public.einmaleins_classes for delete to authenticated
+  using ((select auth.uid()) = teacher_id);
 
 drop policy if exists "einmaleins kinder lesen" on public.einmaleins_students;
 drop policy if exists "einmaleins kinder ändern" on public.einmaleins_students;
 drop policy if exists "einmaleins kinder löschen" on public.einmaleins_students;
 create policy "einmaleins kinder lesen" on public.einmaleins_students for select to authenticated
-  using (exists (select 1 from public.einmaleins_classes c where c.id = class_id and c.teacher_id = (select auth.uid())));
+  using (public.einmaleins_class_can(class_id));
 create policy "einmaleins kinder ändern" on public.einmaleins_students for update to authenticated
-  using (exists (select 1 from public.einmaleins_classes c where c.id = class_id and c.teacher_id = (select auth.uid())))
-  with check (exists (select 1 from public.einmaleins_classes c where c.id = class_id and c.teacher_id = (select auth.uid())));
+  using (public.einmaleins_class_can(class_id)) with check (public.einmaleins_class_can(class_id));
 create policy "einmaleins kinder löschen" on public.einmaleins_students for delete to authenticated
-  using (exists (select 1 from public.einmaleins_classes c where c.id = class_id and c.teacher_id = (select auth.uid())));
+  using (public.einmaleins_class_can(class_id));
 
 drop policy if exists "einmaleins übungsstand lesen" on public.einmaleins_progress;
 create policy "einmaleins übungsstand lesen" on public.einmaleins_progress for select to authenticated
-  using (exists (select 1 from public.einmaleins_students s join public.einmaleins_classes c on c.id = s.class_id
-    where s.id = student_id and c.teacher_id = (select auth.uid())));
+  using (exists (select 1 from public.einmaleins_students s where s.id = student_id and public.einmaleins_class_can(s.class_id)));
 
 -- Neuer, noch nie vergebener Benutzername (z. B. baum34). Meidet auch die Benutzernamen von Vokaboom,
 -- damit Vokaboom-Kinder später mit ihrem eigenen Benutzernamen übernommen werden können.
@@ -252,7 +298,7 @@ language plpgsql security definer set search_path = '' as $$
 declare
   s jsonb; u text; p text; fname text; nid uuid; vcls uuid;
 begin
-  if not exists (select 1 from public.einmaleins_classes c where c.id = p_class and c.teacher_id = auth.uid()) then
+  if not public.einmaleins_class_can(p_class) then
     raise exception 'not_allowed' using errcode = '42501';
   end if;
   if jsonb_typeof(p_students) <> 'array' or jsonb_array_length(p_students) > 60 then
@@ -634,7 +680,7 @@ create or replace function public.einmaleins_class_board(p_class uuid, p_board t
 returns jsonb
 language plpgsql security definer set search_path = '' as $$
 begin
-  if not exists (select 1 from public.einmaleins_classes c where c.id = p_class and c.teacher_id = (select auth.uid())) then
+  if not public.einmaleins_class_can(p_class) then
     raise exception 'not_allowed' using errcode = 'P0001';
   end if;
   return public.einmaleins_board_json(p_class, p_board, null);
@@ -659,3 +705,123 @@ revoke execute on function public.einmaleins_student_login(text, text), public.e
 grant execute on function public.einmaleins_student_login(text, text), public.einmaleins_student_data(uuid),
   public.einmaleins_student_save(uuid, jsonb), public.einmaleins_student_logout(uuid),
   public.einmaleins_kid_bridge(text, uuid), public.einmaleins_kid_linked(text, uuid) to anon, authenticated;
+
+-- =============================================================================================
+-- Klasse mit weiteren Lehrpersonen teilen
+-- =============================================================================================
+-- Einladung anlegen (nur die Lehrperson, der die Klasse gehört). Liefert den Schlüssel für den Einladungslink.
+drop function if exists public.einmaleins_invite_create(uuid, text);
+create or replace function public.einmaleins_invite_create(p_class uuid, p_email text, p_both boolean default false)
+returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare em text := lower(btrim(coalesce(p_email, ''))); tok uuid; mine text;
+begin
+  if not exists (select 1 from public.einmaleins_classes c where c.id = p_class and c.teacher_id = auth.uid()) then
+    raise exception 'not_allowed' using errcode = '42501';
+  end if;
+  if em !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' or char_length(em) > 200 then raise exception 'bad_email' using errcode = 'P0001'; end if;
+  select lower(u.email) into mine from auth.users u where u.id = auth.uid();
+  if em = mine then raise exception 'own_email' using errcode = 'P0001'; end if;
+  if exists (select 1 from public.einmaleins_class_teachers t join auth.users u on u.id = t.teacher_id where t.class_id = p_class and lower(u.email) = em) then
+    raise exception 'already_member' using errcode = 'P0001';
+  end if;
+  delete from public.einmaleins_class_invites i where i.class_id = p_class and i.accepted_at is null and i.created_at < now() - interval '30 days';
+  select i.token into tok from public.einmaleins_class_invites i where i.class_id = p_class and i.email = em and i.accepted_at is null;
+  if tok is not null then
+    update public.einmaleins_class_invites set both_tools = coalesce(p_both, false) where token = tok;
+    return tok;
+  end if;
+  if (select count(*) from public.einmaleins_class_invites i where i.class_id = p_class and i.accepted_at is null) >= 10 then
+    raise exception 'too_many' using errcode = 'P0001';
+  end if;
+  insert into public.einmaleins_class_invites (class_id, email, created_by, both_tools) values (p_class, em, auth.uid(), coalesce(p_both, false)) returning token into tok;
+  return tok;
+end;
+$$;
+
+-- Einladung ansehen (wer den Link hat): Name der Klasse und für welche E-Mail-Adresse sie gilt
+create or replace function public.einmaleins_invite_info(p_token uuid)
+returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('class', c.name, 'email', i.email, 'both', i.both_tools,
+      'state', case when i.accepted_at is not null then 'used' when i.created_at < now() - interval '30 days' then 'expired' else 'open' end)
+    from public.einmaleins_class_invites i join public.einmaleins_classes c on c.id = i.class_id where i.token = p_token;
+$$;
+
+-- Einladung annehmen: nur angemeldet und nur mit dem Konto, an dessen E-Mail-Adresse die Einladung ging
+create or replace function public.einmaleins_invite_accept(p_token uuid)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare inv public.einmaleins_class_invites; cl public.einmaleins_classes; mine text; n integer := 0;
+begin
+  if auth.uid() is null then raise exception 'login' using errcode = '42501'; end if;
+  select * into inv from public.einmaleins_class_invites i where i.token = p_token;
+  if not found then raise exception 'invite_unknown' using errcode = 'P0001'; end if;
+  select * into cl from public.einmaleins_classes c where c.id = inv.class_id;
+  if cl.teacher_id = auth.uid() or exists (select 1 from public.einmaleins_class_teachers t where t.class_id = cl.id and t.teacher_id = auth.uid()) then
+    return jsonb_build_object('class_id', cl.id, 'name', cl.name, 'already', true);
+  end if;
+  if inv.accepted_at is not null then raise exception 'invite_used' using errcode = 'P0001'; end if;
+  if inv.created_at < now() - interval '30 days' then raise exception 'invite_expired' using errcode = 'P0001'; end if;
+  select lower(u.email) into mine from auth.users u where u.id = auth.uid();
+  if mine is distinct from inv.email then raise exception 'wrong_email' using errcode = 'P0001'; end if;
+  insert into public.einmaleins_class_teachers (class_id, teacher_id) values (cl.id, auth.uid()) on conflict do nothing;
+  update public.einmaleins_class_invites set accepted_at = now(), accepted_by = auth.uid() where token = p_token;
+  -- auch für die verbundene Vokaboom-Klasse derselben Lehrperson (wenn so eingeladen und Vokaboom eingerichtet ist)
+  if inv.both_tools and cl.vokaboom_class is not null and to_regclass('public.vokaboom_class_teachers') is not null then
+    execute 'insert into public.vokaboom_class_teachers (class_id, teacher_id)
+      select c.id, $2 from public.vokaboom_classes c where c.id = $1 and c.teacher_id = $3 on conflict do nothing'
+      using cl.vokaboom_class, auth.uid(), cl.teacher_id;
+    get diagnostics n = row_count;
+  end if;
+  return jsonb_build_object('class_id', cl.id, 'name', cl.name, 'already', false, 'other', n > 0);
+end;
+$$;
+
+-- Wer arbeitet mit dieser Klasse? (für alle Lehrpersonen der Klasse; die Einladungslinks sieht nur, wem die Klasse gehört)
+create or replace function public.einmaleins_class_team(p_class uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare cl public.einmaleins_classes; own boolean;
+begin
+  if not public.einmaleins_class_can(p_class) then raise exception 'not_allowed' using errcode = '42501'; end if;
+  select * into cl from public.einmaleins_classes c where c.id = p_class;
+  own := cl.teacher_id = auth.uid();
+  return jsonb_build_object(
+    'owner', (select jsonb_build_object('email', u.email, 'me', u.id = auth.uid()) from auth.users u where u.id = cl.teacher_id),
+    'mine', own,
+    'teachers', coalesce((select jsonb_agg(jsonb_build_object('id', t.teacher_id, 'email', u.email, 'me', t.teacher_id = auth.uid()) order by t.added_at)
+      from public.einmaleins_class_teachers t join auth.users u on u.id = t.teacher_id where t.class_id = p_class), '[]'::jsonb),
+    'invites', case when own then coalesce((select jsonb_agg(jsonb_build_object('email', i.email, 'token', i.token, 'at', i.created_at) order by i.created_at)
+      from public.einmaleins_class_invites i where i.class_id = p_class and i.accepted_at is null and i.created_at > now() - interval '30 days'), '[]'::jsonb) else '[]'::jsonb end);
+end;
+$$;
+
+-- Lehrperson aus der Klasse entfernen (wem die Klasse gehört) oder die Klasse selbst verlassen
+create or replace function public.einmaleins_team_remove(p_class uuid, p_teacher uuid)
+returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not (p_teacher = auth.uid() or exists (select 1 from public.einmaleins_classes c where c.id = p_class and c.teacher_id = auth.uid())) then
+    raise exception 'not_allowed' using errcode = '42501';
+  end if;
+  delete from public.einmaleins_class_teachers t where t.class_id = p_class and t.teacher_id = p_teacher;
+end;
+$$;
+
+-- Offene Einladung zurückziehen (wem die Klasse gehört)
+create or replace function public.einmaleins_invite_delete(p_token uuid)
+returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.einmaleins_class_invites i using public.einmaleins_classes c
+    where i.token = p_token and c.id = i.class_id and c.teacher_id = auth.uid() and i.accepted_at is null;
+end;
+$$;
+
+revoke execute on function public.einmaleins_invite_create(uuid, text, boolean), public.einmaleins_invite_accept(uuid), public.einmaleins_class_team(uuid),
+  public.einmaleins_team_remove(uuid, uuid), public.einmaleins_invite_delete(uuid) from public, anon;
+grant execute on function public.einmaleins_invite_create(uuid, text, boolean), public.einmaleins_invite_accept(uuid), public.einmaleins_class_team(uuid),
+  public.einmaleins_team_remove(uuid, uuid), public.einmaleins_invite_delete(uuid) to authenticated;
+revoke execute on function public.einmaleins_invite_info(uuid) from public;
+grant execute on function public.einmaleins_invite_info(uuid) to anon, authenticated;
