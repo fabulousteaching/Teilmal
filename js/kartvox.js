@@ -223,6 +223,16 @@ function kvPattern(s, L) {
         break;
       }
       case 'rainbow': { const k = Math.floor(a * 6.99), R6 = [0xef4444, 0xf97316, 0xfacc15, 0x22c55e, 0x3b82f6, 0x8b5cf6]; c = R6[Math.max(0, Math.min(5, k))]; break; }
+      // Advent
+      case 'xcandy': c = Math.floor((x + z + y + 600) / 3) % 2 ? 0xffffff : 0xd62828; break;
+      case 'xsnow': {
+        const lx = (x + 100) % 6, ly = (y + 100) % 6, lz = (z + 100) % 6;
+        if (vxRand(Math.floor((x + 100) / 6), Math.floor((y + 100) / 6), Math.floor((z + 100) / 6), 71) < 0.45) {
+          const dx = Math.abs(lx - 2), dy = Math.abs(ly - 2), dz = Math.abs(lz - 2), m = [dx, dy, dz].sort((p, q) => p - q);
+          if (m[0] === 0 && m[1] === 0 && m[2] <= 2 || (m[0] === 0 && m[1] === 1 && m[2] === 1)) { c = 0xffffff; v.mat = 2; }
+        }
+        break;
+      }
       default: break;
     }
     if (c != null) v.c = c;
@@ -247,6 +257,8 @@ function kvRimColor(style, t, ang) {
     case 'flower': { if (t < 0.22) return [0xfacc15, 1]; const petal = Math.abs(sec(6)) < 0.3 * (1 - Math.abs(t - 0.6)); return petal && t < 0.9 ? [0xf472b6, 1] : t > 0.86 ? [0xf9fafb, 1] : [0x86efac, 1]; }
     case 'fire': { if (t < 0.2) return [0xfff1a8, 2]; const f = (((ang / P2) * 7 + t * 1.2) % 1 + 1) % 1; return f < 0.45 ? [t > 0.6 ? 0xef4444 : 0xf97316, 2] : [0x1f1410, 4]; }
     case 'rainbow': { if (t < 0.18) return [0xffffff, 1]; const h = ((ang / P2) % 1 + 1) % 1; const R6 = [0xef4444, 0xf97316, 0xfacc15, 0x22c55e, 0x3b82f6, 0x8b5cf6]; return [R6[Math.floor(h * 6) % 6], 1]; }
+    case 'xcandy': { if (t < 0.16) return [0xffffff, 1]; if (t > 0.9) return [0xd62828, 1]; const f = (((ang / P2) * 6 + t * 1.5) % 1 + 1) % 1; return f < 0.5 ? [0xd62828, 1] : [0xffffff, 1]; }
+    case 'xstar': { if (t < 0.18) return [0xfff3b0, 2]; if (t > 0.88) return [KV_GOLD, 3]; return Math.abs(sec(5)) < 0.34 * (1.05 - t) + 0.03 ? [0xffd23f, 2] : [0x14713d, 1]; }
     case 'diamond': { if (t < 0.2) return [0xe0f7ff, 2]; const s2 = Math.abs(sec(8)); return s2 < 0.12 ? [0xffffff, 2] : (Math.floor(t * 5) % 2 ? [0xbae6fd, 3] : [0xe0f2fe, 3]); }
     default: { // klassisch: Scheibe mit fünf Löchern
       if (t < 0.2) return [0xf1f5f9, 3];
@@ -338,6 +350,50 @@ function kvPipes(B, L, pts) {
    build(B, L) baut den Körper und liefert die Masse (in Voxeln):
    wheels [[x, z, r, vorne]], wheelW, seat { y, z } (Sitzfläche), wheel { y, z } (Lenkrad), pipes, wing, glow [breite, länge] */
 const KART_BODIES = {
+  /* Advent: Rentier-Schlitten mit goldenen Kufen und Geschenken */
+  xsleigh: {
+    build(B, L) {
+      const P = L.paint, P2 = L.paint2;
+      B.rbox(-12, 8, -24, 12, 20, 20, P, { tag: 'paint', p: 4 });
+      for (let z = 14; z <= 27; z++) { const k = (z - 14) / 13, top = Math.round(20 + 10 * k * k); for (let y = 10 + Math.round(k * 6); y <= top; y++) for (let x = -12; x <= 12; x++) if (Math.abs(x) <= 12 - Math.round(k * 2)) B.put(x, y, z, P, 0, 'paint'); }   // hochgezogene Front
+      B.rbox(-12, 18, -27, 12, 30, -23, P, { tag: 'paint', p: 4 });                          // hohe Lehne
+      B.cut((x, y, z) => Math.abs(x) <= 9 && y >= 13 && z >= -22 && z <= 16);
+      B.rbox(-9, 11, -20, 9, 13, -5, KV_SEAT, { mat: 4, p: 4 });
+      B.rbox(-9, 13, -22, 9, 22, -20, 0x7f1d1d, { mat: 4, p: 3 });
+      B.both((sg) => {
+        B.bar([sg * 12.5, 21, -24], [sg * 12.5, 21, 14], 1, KV_GOLD, { mat: 3 });
+        B.bar([sg * 12.5, 21, 14], [sg * 11, 31, 27], 1, KV_GOLD, { mat: 3 });
+        B.bar([sg * 12.5, 21, -24], [sg * 12.5, 31, -26], 1, KV_GOLD, { mat: 3 });
+        B.bar([sg * 11, 2, -28], [sg * 11, 2, 24], 1.3, KV_GOLD, { mat: 3 });               // Kufen
+        B.bar([sg * 11, 2, 24], [sg * 11, 8, 32], 1.3, KV_GOLD, { mat: 3 }); B.bar([sg * 11, 8, 32], [sg * 11, 14, 30], 1.3, KV_GOLD, { mat: 3 });
+        for (const z of [-18, 12]) B.bar([sg * 11, 2, z], [sg * 11, 9, z], 1, KV_GOLD, { mat: 3 });
+        B.stamp(sg > 0 ? '+x' : '-x', 2, 14, 5, (du, dv) => { const r = Math.hypot(du, dv), a = Math.atan2(du, dv), k = Math.abs(((a / (Math.PI * 2 / 5)) % 1 + 1) % 1 - 0.5) * 2; return r <= 4.4 * (1 - 0.58 * k) ? [0xffe27a, 2] : null; });
+      });
+      B.bar([0, 31, -26], [0, 31, -26], 1.6, 0xffe27a, { mat: 2 });
+      B.rbox(-7, 13, 3, -1, 20, 10, (x, y, z) => (x === -4 || z === 6 || z === 7 ? 0xffe27a : 0x1f9d55), { mat: 1, p: 5 });    // Geschenke vorne
+      B.rbox(1, 13, 5, 7, 17, 12, (x, y, z) => (x === 4 || z === 8 ? 0xffffff : 0x2563eb), { mat: 1, p: 5 });
+      B.ell(-4, 21.5, 6.5, 2.6, 1.6, 1.6, 0xffe27a, { mat: 3 });
+      return { wheels: [[14, 16, 5.6, 1], [-14, 16, 5.6, 1], [14, -18, 5.6, 0], [-14, -18, 5.6, 0]], wheelW: 0.26, seat: { y: 13, z: -11 }, steer: { y: 22, z: 1 },
+        pipes: null, flamePts: [[7, 10, -29], [-7, 10, -29]], wing: null, num: [], lights: { front: [99, 0], back: [-99, 0] }, glow: [2.8, 4.8], noFrontLights: true };
+    },
+  },
+  /* Advent: fahrendes Geschenkpaket mit Schleife */
+  xgift: {
+    build(B, L) {
+      const P = L.paint, P2 = L.paint2 === L.paint ? KV_GOLD : L.paint2;
+      B.rbox(-13, 5, -22, 13, 19, 22, P, { tag: 'paint', p: 7 });
+      B.rbox(-14, 19, -23, 14, 22, 23, (x, y, z) => vxShade(P, -0.12), { tag: 'paint', p: 8 });
+      for (const v of B.s.m.values()) if (Math.abs(v.x) <= 2 || Math.abs(v.z - 8) <= 2) { v.c = P2; v.tag = 'paint2'; v.mat = 0; }
+      B.cut((x, y, z) => Math.abs(x) <= 8 && y >= 13 && z >= -18 && z <= -1);
+      B.rbox(-8, 10, -18, 8, 13, -4, KV_SEAT, { mat: 4, p: 4 });
+      B.rbox(-8, 13, -20, 8, 21, -18, KV_SEAT, { mat: 4, p: 3 });
+      B.both((sg) => { B.ell(sg * 6, 26, 8, 6, 3.4, 3.2, P2, { tag: 'paint2' }); B.bar([sg * 2, 23, 8], [sg * 7, 22, 15], 1.2, P2, { mat: 0, tag: 'paint2' }); });
+      B.ell(0, 25, 8, 2.6, 2.6, 2.6, P2, { tag: 'paint2' });
+      B.both((sg) => { B.ell(sg * 8, 11, 22.4, 2.4, 2.4, 1.2, 0xfff4cc, { mat: 2 }); });
+      return { wheels: [[16, 15, 6.6, 1], [-16, 15, 6.6, 1], [16, -15, 6.6, 0], [-16, -15, 6.6, 0]], wheelW: 0.3, seat: { y: 13, z: -10 }, steer: { y: 21, z: 0 },
+        pipes: [[6, 8, -24], [-6, 8, -24]], wing: null, num: [['+x', -10, 12], ['-x', -10, 12]], lights: { front: [99, 0], back: [-99, 0] }, glow: [2.8, 4.4], noFrontLights: true };
+    },
+  },
   formula: {
     build(B, L) {
       const P = L.paint;
@@ -643,6 +699,26 @@ const KART_BODIES = {
 /** Avatar-Look fürs Kart: ohne Gegenstand, Haustier, Rucksack und Effekt */
 /* ---------------- Dach-Deko (hinten oben auf dem Kart) ---------------- */
 const KV_TOPPERS = {
+  // Advent
+  xtree() {
+    const s = new VoxSet(), L5 = [0xff4d4d, 0xffd23f, 0x4ade80, 0x60a5fa, 0xf472b6];
+    s.box(-1, 0, -1, 0, 3, 0, 0x6b3f1d, 1);
+    for (let k = 0; k < 16; k++) { const r = 5.6 * (1 - k / 17) + (k % 4 === 0 ? 1.2 : 0); for (let x = -7; x <= 6; x++) for (let z = -7; z <= 6; z++) { const d = Math.hypot(x + 0.5, z + 0.5); if (d > r) continue; const lit = d > r - 1.1 && vxRand(x, k, z, 77) < 0.3; s.set(x, 4 + k, z, lit ? L5[Math.floor(vxRand(x, k, z, 78) * 5)] : (k % 4 === 0 ? 0x1f9d55 : 0x14713d), lit ? 2 : 1); } }
+    for (const [x, y] of [[0, 23], [-1, 22], [0, 22], [1, 22], [-2, 21], [-1, 21], [0, 21], [1, 21], [2, 21], [0, 20], [-1, 20], [1, 20], [-2, 19], [2, 19]]) for (const z of [-1, 0]) s.set(x - 1, y, z, 0xffe27a, 2);
+    return { main: s };
+  },
+  xstar() {
+    const s = new VoxSet(); s.box(0, 0, 0, 0, 8, 0, 0xf5b400, 3);
+    for (let x = -8; x <= 8; x++) for (let y = -8; y <= 8; y++) { const r = Math.hypot(x, y), a = Math.atan2(x, y), k = Math.abs(((a / (Math.PI * 2 / 5)) % 1 + 1) % 1 - 0.5) * 2; if (r <= 7.4 * (1 - 0.58 * k)) for (const z of [-1, 0, 1]) s.set(x, 15 + y, z, r < 2.5 ? 0xffffff : 0xffe27a, 2); }
+    return { main: s };
+  },
+  xsanta() {
+    const s = new VoxSet(), fur = (x, y, z) => (vxRand(x, y, z, 211) < 0.22 ? 0xe6ebf2 : 0xffffff);
+    for (let x = -6; x <= 5; x++) for (let z = -6; z <= 5; z++) { const d = Math.hypot(x + 0.5, z + 0.5); if (d <= 6) for (const y of [0, 1, 2]) if (d > 3.6 || y === 2) s.set(x, y, z, fur(x, y, z), 1); }
+    for (let k = 0; k < 11; k++) vxBall(s, -0.5, 3 + k, -0.5 - k * k * 0.1, 5 * (1 - k / 12), 0xd62828, { mat: 1 });
+    vxBall(s, -0.5, 11.5, -11, 2.2, 0xfff7d6, { mat: 2 });
+    return { main: s };
+  },
   flag() { const s = new VoxSet(); s.box(0, 0, 0, 0, 22, 0, 0x9ca3af, 3); for (let y = 13; y <= 22; y++) for (let z = 1; z <= Math.round((22 - y) * 0.9) + 1; z++) s.set(0, y, -z, (Math.floor(y / 2) + Math.floor(z / 2)) % 2 ? 0x111827 : 0xffffff, 1); return { main: s }; },
   antenna() { const s = new VoxSet(); s.box(0, 0, 0, 0, 20, 0, 0x6b7280, 3); for (let x = -3; x <= 2; x++) for (let y = 20; y <= 25; y++) for (let z = -3; z <= 2; z++) if (Math.hypot(x + 0.5, y - 22.5, z + 0.5) <= 2.8) s.set(x, y, z, 0xef4444, 1); return { main: s }; },
   duck() { const s = new VoxSet(); vxBall(s, 0, 3, 0, 4, 0xfacc15, { mat: 1 }); vxBall(s, 0, 8, 2, 2.6, 0xfacc15, { mat: 1 }); s.box(-1, 7, 5, 0, 7, 6, 0xf97316, 1); s.set(-2, 9, 4, 0x111111, 1).set(1, 9, 4, 0x111111, 1); return { main: s }; },
@@ -786,13 +862,14 @@ function kartVoxModel(T, look, driver = null, { lite = false, fig: figIn = null 
     glow = new T.Mesh(new T.PlaneGeometry(gw, gl), gm); glow.rotation.x = -Math.PI / 2; glow.position.y = 0.04; glow.renderOrder = 2;
     own.push(gm, glow.geometry); g.add(glow);
   }
-  const rainbow = L.flames === 'rainbow', glowRainbow = L.glow === 'rainbow';
+  const rainbow = L.flames === 'rainbow', glowRainbow = L.glow === 'rainbow', xmasF = L.flames === 'xmas', xmasG = L.glow === 'xmas';
   let steerNow = 0;
   return {
     g, body, wheels, flames, glow, fig, look: L, spec,
     tick(t, dt = 0.016) {
       if (rainbow) flameMat.color.setHSL((t * 0.6) % 1, 1, 0.6);
-      if (glow) { glow.material.opacity = 0.7 + Math.sin(t * 3) * 0.15; if (glowRainbow) glow.material.color.setHSL((t * 0.25) % 1, 1, 0.55); }
+      if (xmasF) flameMat.color.setHex(Math.floor(t * 3) % 2 ? 0x3bff7a : 0xff3030);
+      if (glow) { glow.material.opacity = 0.7 + Math.sin(t * 3) * 0.15; if (glowRainbow) glow.material.color.setHSL((t * 0.25) % 1, 1, 0.55); if (xmasG) glow.material.color.setHex(Math.floor(t * 1.5) % 2 ? 0x22c55e : 0xef4444); }
       if (steerWheel) steerWheel.rotation.z = -steerNow * 0.9;
       if (topSpin) topSpin.rotation.y = t * 14;
       if (topFlash) topFlash.material[2] && (topFlash.visible = Math.floor(t * 4) % 2 === 0);

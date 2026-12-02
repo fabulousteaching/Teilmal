@@ -1504,18 +1504,21 @@ function vxFxTex(kind) {
   if (kind === 'bolt') { g.fillStyle = '#fde047'; g.beginPath(); g.moveTo(6, -30); g.lineTo(-14, 4); g.lineTo(0, 4); g.lineTo(-6, 30); g.lineTo(16, -6); g.lineTo(2, -6); g.closePath(); g.fill(); }
   if (kind === 'flame') { const r = g.createRadialGradient(0, 10, 2, 0, 4, 28); r.addColorStop(0, 'rgba(255,250,200,1)'); r.addColorStop(0.45, 'rgba(255,150,30,.9)'); r.addColorStop(1, 'rgba(255,40,0,0)'); g.fillStyle = r; g.beginPath(); g.moveTo(0, -30); g.quadraticCurveTo(26, 10, 0, 30); g.quadraticCurveTo(-26, 10, 0, -30); g.fill(); }
   if (kind === 'coin') { g.fillStyle = '#f4b400'; g.beginPath(); g.arc(0, 0, 24, 0, Math.PI * 2); g.fill(); g.fillStyle = '#ffcf3f'; g.beginPath(); g.arc(0, 0, 18, 0, Math.PI * 2); g.fill(); g.fillStyle = '#e09a00'; g.font = 'bold 26px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('★', 0, 1); }
+  if (kind === 'gstar') { g.fillStyle = '#ffe27a'; g.shadowColor = '#fff3b0'; g.shadowBlur = 10; g.beginPath(); for (let i = 0; i < 10; i++) { const r = i & 1 ? 8 : 22, a = (i / 10) * Math.PI * 2 - Math.PI / 2; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.fill(); }
+  if (kind === 'gift') { g.fillStyle = '#d62828'; g.fillRect(-20, -12, 40, 32); g.fillStyle = '#b91c1c'; g.fillRect(-23, -16, 46, 9); g.fillStyle = '#f5b400'; g.fillRect(-4, -16, 8, 36); g.fillRect(-20, 0, 40, 6); g.beginPath(); g.ellipse(-8, -22, 9, 6, -0.5, 0, Math.PI * 2); g.ellipse(8, -22, 9, 6, 0.5, 0, Math.PI * 2); g.fill(); }
   return cv;
 }
 function vxEffect(T, id, color = 0xffffff) {
-  const kinds = { sparkles: 'star', hearts: 'heart', bubbles: 'bubble', notes: 'note', aura: 'glow', snow: 'snow', leaves: 'leaf', confetti: 'confetti', lightning: 'bolt', fire: 'flame', coins: 'coin' };
-  const fall = id === 'snow' || id === 'leaves' || id === 'confetti' || id === 'coins';
+  const kinds = { xsnow: 'gstar', xgifts: 'gift', xlights: 'glow', sparkles: 'star', hearts: 'heart', bubbles: 'bubble', notes: 'note', aura: 'glow', snow: 'snow', leaves: 'leaf', confetti: 'confetti', lightning: 'bolt', fire: 'flame', coins: 'coin' };
+  const fall = id === 'snow' || id === 'leaves' || id === 'confetti' || id === 'coins' || id === 'xsnow' || id === 'xgifts';
   if (!kinds[id]) return null;
   const tex = new T.CanvasTexture(vxFxTex(kinds[id])); tex.colorSpace = T.SRGBColorSpace;
   const g = new T.Group();
   const n = id === 'aura' ? 16 : 18;
   const parts = [];
   for (let i = 0; i < n; i++) {
-    const mat = new T.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, color: id === 'aura' ? color : 0xffffff, blending: id === 'aura' || id === 'sparkles' || id === 'fire' || id === 'lightning' ? T.AdditiveBlending : T.NormalBlending });
+    const mat = new T.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, color: id === 'aura' ? color : 0xffffff, blending: id === 'aura' || id === 'sparkles' || id === 'fire' || id === 'lightning' || id === 'xlights' || id === 'xsnow' ? T.AdditiveBlending : T.NormalBlending });
+    if (id === 'xlights') mat.color.setHex([0xff4d4d, 0xffd23f, 0x4ade80, 0x60a5fa, 0xf472b6][i % 5]);
     if (id === 'confetti') mat.color.setHSL(i / n, 0.85, 0.6);
     const sp = new T.Sprite(mat);
     parts.push({ sp, a: (i / n) * Math.PI * 2, r: 0.9 + (i % 3) * 0.18, y: (i / n) * 2.4, sp0: 0.2 + Math.random() * 0.3, ph: Math.random() * 6 });
@@ -1525,12 +1528,13 @@ function vxEffect(T, id, color = 0xffffff) {
   g.userData.update = (dt) => {
     t += dt;
     for (const p of parts) {
+      if (id === 'xlights') { const a = p.a + t * 0.7, on = 0.55 + 0.45 * Math.sin(t * 5 + p.ph * 3); p.sp.position.set(Math.cos(a) * 0.95, 0.35 + (p.a / (Math.PI * 2)) * 2.1, Math.sin(a) * 0.95); p.sp.scale.setScalar(0.22 + 0.1 * on); p.sp.material.opacity = 0.35 + 0.65 * on; continue; }
       if (id === 'aura') { const a = p.a + t * 0.9; p.sp.position.set(Math.cos(a) * 1.0, 0.08 + Math.sin(t * 3 + p.ph) * 0.03, Math.sin(a) * 1.0); p.sp.scale.setScalar(0.45); p.sp.material.opacity = 0.55; continue; }
       if (id === 'sparkles') { const a = p.a + t * 0.6; p.sp.position.set(Math.cos(a) * p.r * 1.1, 0.3 + p.y, Math.sin(a) * p.r * 1.1); const k = 0.5 + 0.5 * Math.sin(t * 4 + p.ph); p.sp.scale.setScalar(0.1 + 0.16 * k); p.sp.material.opacity = 0.4 + 0.6 * k; continue; }
       const life = (t * p.sp0 + p.ph / 6) % 1;
       if (id === 'fire') { const a = p.a + t * 0.5; p.sp.position.set(Math.cos(a) * 0.75, 0.05 + life * 1.6, Math.sin(a) * 0.75); p.sp.scale.setScalar(0.5 - life * 0.3); p.sp.material.opacity = (1 - life) * 0.9; continue; }
       if (id === 'lightning') { const on = Math.sin(t * 9 + p.ph * 5) > 0.7; p.sp.position.set(Math.cos(p.a + t) * p.r, 0.5 + p.y * 0.8, Math.sin(p.a + t) * p.r); p.sp.scale.setScalar(0.3); p.sp.material.opacity = on ? 1 : 0; continue; }
-      if (fall) { p.sp.position.set(Math.cos(p.a) * p.r * 0.9 + Math.sin(t * 1.5 + p.ph) * 0.15, 2.9 - life * 2.8, Math.sin(p.a) * p.r * 0.7); p.sp.material.rotation = t * 2 + p.ph; p.sp.scale.setScalar(id === 'coins' ? 0.2 : id === 'confetti' ? 0.12 : 0.16); p.sp.material.opacity = Math.min(1, (1 - life) * 3) * Math.min(1, life * 8); continue; }
+      if (fall) { p.sp.position.set(Math.cos(p.a) * p.r * 0.9 + Math.sin(t * 1.5 + p.ph) * 0.15, 2.9 - life * 2.8, Math.sin(p.a) * p.r * 0.7); p.sp.material.rotation = t * 2 + p.ph; p.sp.scale.setScalar(id === 'coins' || id === 'xgifts' ? 0.2 : id === 'confetti' ? 0.12 : id === 'xsnow' ? 0.19 : 0.16); p.sp.material.opacity = Math.min(1, (1 - life) * 3) * Math.min(1, life * 8); continue; }
       p.sp.position.set(Math.cos(p.a) * p.r + Math.sin(t + p.ph) * 0.1, 0.4 + life * 2.4, Math.sin(p.a) * p.r * 0.7);
       p.sp.scale.setScalar(id === 'notes' ? 0.24 : 0.2 + life * 0.08);
       p.sp.material.opacity = Math.min(1, (1 - life) * 2) * Math.min(1, life * 6);
@@ -2312,5 +2316,253 @@ Object.assign(VX_TOPS, {
     for (const arm of [P.armR, P.armL]) arm.paint((v) => (v.y >= -3 ? (flower(v.x, v.y, v.z) ? o.trim : o.c) : null));
     for (let y = 6; y <= 10; y++) P.torso.recolor(y > 8 ? -1 : 0, y, 2, 0xffffff).recolor(y > 8 ? 0 : -1, y, 2, P.skin);
     for (const x of [-3, 2]) P.torso.recolor(x, 10, 2, 0xffffff);
+  },
+});
+
+/* =====================================================================================================
+   ADVENT – Weihnachts-Teile (nur in der Adventszeit im Shop und am Avatar; siehe W3_SEASONS in shop3d.js)
+   ===================================================================================================== */
+const VX_XMAS = { red: 0xd62828, green: 0x1f9d55, dgreen: 0x14713d, gold: 0xf5b400, white: 0xffffff, snow: 0xf3f6fb, brown: 0x8b5a2b,
+  lights: [0xff4d4d, 0xffd23f, 0x4ade80, 0x60a5fa, 0xf472b6] };
+/** flauschiger Pelzrand: weiss mit leichten Schatten */
+const vxFur = (x, y, z) => (vxRand(x, y, z, 211) < 0.22 ? 0xe6ebf2 : 0xffffff);
+/** fünfzackiger Stern in der x-y-Ebene (leuchtet) */
+function vxStar(set, cx, cy, z, R, c = VX_XMAS.gold, depth = 1) {
+  for (let x = Math.floor(cx - R); x <= Math.ceil(cx + R); x++) for (let y = Math.floor(cy - R); y <= Math.ceil(cy + R); y++) {
+    const dx = x + 0.5 - cx, dy = y + 0.5 - cy, r = Math.hypot(dx, dy), a = Math.atan2(dx, dy);
+    const k = Math.abs(((a / (Math.PI * 2 / 5)) % 1 + 1) % 1 - 0.5) * 2;       // 0 an der Spitze, 1 in der Kerbe
+    if (r <= R * (1 - 0.58 * k)) for (let d = 0; d < depth; d++) set.set(x, y, z - d, c, 2);
+  }
+}
+Object.assign(VX_HATS, {
+  /** Samichlaus-Mütze: Pelzrand, leuchtender Bommel, Goldglöckchen */
+  xsanta(head) {
+    const H = VX_HEAD, c = VX_XMAS.red;
+    vxHatDome(head, (x, y, z) => (vxRand(x, y, z, 5) < 0.08 ? vxShade(c, -0.1) : c));
+    for (const y of [H.y1 - 2, H.y1 - 1]) vxRing(head, H.x0 - 1, H.z0 - 1, H.x1 + 1, H.z1 + 1, y, 1, vxFur);
+    vxRing(head, H.x0 - 1, H.z0 - 1, H.x1 + 1, H.z1 + 1, H.y1 - 2, 2, vxFur);
+    for (let k = 0; k < 9; k++) vxBall(head, -0.5 + k * k * 0.12, H.y1 + 3 + k - k * k * 0.075, -0.5, 4.6 * (1 - k / 10), c);
+    vxBall(head, 9, H.y1 + 6.2, -0.5, 2.2, 0xfff7d6, { mat: 2 });
+    vxBall(head, -0.5, H.y1 - 0.5, H.z1 + 3, 1.5, VX_XMAS.gold, { mat: 3 });
+  },
+  /** Elfenmütze: grün mit roter Zackenkrempe, Glöckchen an der Spitze */
+  xelf(head) {
+    const H = VX_HEAD, c = VX_XMAS.green;
+    vxHatDome(head, () => c);
+    for (let x = H.x0 - 2; x <= H.x1 + 2; x++) for (let z = H.z0 - 2; z <= H.z1 + 2; z++) {
+      const edge = x <= H.x0 - 1 || x >= H.x1 + 1 || z <= H.z0 - 1 || z >= H.z1 + 1;
+      if (!edge) continue;
+      head.set(x, H.y1 - 1, z, VX_XMAS.red);
+      if ((x + z + 40) % 3 === 0) head.set(x, H.y1 - 2, z, VX_XMAS.red);
+      else if ((x + z + 40) % 3 === 1 && (x === H.x0 - 2 || x === H.x1 + 2 || z === H.z0 - 2 || z === H.z1 + 2)) head.set(x, H.y1 - 2, z, VX_XMAS.gold, 3);
+    }
+    for (let k = 0; k < 11; k++) vxBall(head, -0.5, H.y1 + 3 + k * 0.9, -0.5 + k * k * 0.07, 4.4 * (1 - k / 12), (x, y) => (y % 4 === 0 ? VX_XMAS.dgreen : c));
+    vxBall(head, -0.5, H.y1 + 11.5, 8.5, 1.7, VX_XMAS.gold, { mat: 3 });
+    head.box(-1, H.y1, H.z1 + 2, 0, H.y1 + 1, H.z1 + 2, VX_XMAS.gold, 3);
+  },
+  /** Leuchtstern-Reif */
+  xstar(head) {
+    const H = VX_HEAD, y0 = vxHairTop(head);
+    for (const y of [8, 9]) vxRing(head, H.x0, H.z0, H.x1, H.z1, y, 1, () => VX_XMAS.gold, 3);
+    head.box(-1, 10, H.z1 + 1, 0, y0 + 1, H.z1 + 1, VX_XMAS.gold, 3);
+    vxStar(head, 0, y0 + 7, H.z1 + 1, 6.6, 0xffe27a, 3);
+    for (const [dx, dy] of [[-8, 3], [8, 4], [-6, 10], [7, 10]]) head.set(Math.round(dx), y0 + dy, H.z1 + 1, 0xffffff, 2);
+  },
+  /** Rudolph-Geweih mit Lichterkette und Öhrchen */
+  xrudolph(head) {
+    const y0 = VX_HEAD.y1 - 1, c = VX_XMAS.brown;
+    const thick = (a, b) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * 2); for (let i = 0; i <= n; i++) { const t = i / n; vxBall(head, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, 0.95, c); } };
+    let li = 0;
+    for (const s2 of [-1, 1]) {
+      const bx = s2 < 0 ? -4 : 3;
+      thick([bx, y0, 0], [bx + s2 * 3, y0 + 12, 0]); thick([bx + s2 * 2, y0 + 7, 0], [bx + s2 * 6, y0 + 9, 0]); thick([bx + s2 * 2.5, y0 + 10, 0], [bx + s2 * 2.5, y0 + 14, 0]); thick([bx + s2 * 1.5, y0 + 4, 0], [bx - s2 * 1, y0 + 7, 0]);
+      for (const [dx, dy] of [[1, 3], [2, 7], [5, 9], [3, 12], [2.5, 15]]) head.set(Math.round(bx + s2 * dx), y0 + dy, 1, VX_XMAS.lights[li++ % 5], 2);
+      head.box(s2 < 0 ? -9 : 6, y0 - 1, -1, s2 < 0 ? -7 : 8, y0 + 1, 0, 0x9c6b3c); head.set(s2 < 0 ? -8 : 7, y0, 1, 0xf9c9d4);
+    }
+  },
+  /** Tannenbaum-Hut mit Kugeln und Stern */
+  xtree(head) {
+    const H = VX_HEAD, y0 = H.y1 + 1;
+    vxHatDome(head, () => VX_XMAS.dgreen, { band: VX_XMAS.red });
+    for (let k = 0; k < 16; k++) {
+      const r = 6.4 * (1 - k / 17) + (k % 4 === 0 ? 1.2 : 0);
+      for (let x = -8; x <= 7; x++) for (let z = -8; z <= 7; z++) {
+        const d = Math.hypot(x + 0.5, z + 0.5);
+        if (d > r) continue;
+        const rim = d > r - 1.1;
+        head.set(x, y0 + k, z, rim && vxRand(x, k, z, 31) < 0.3 ? VX_XMAS.lights[Math.floor(vxRand(x, k, z, 32) * 5)] : (k % 4 === 0 ? VX_XMAS.green : VX_XMAS.dgreen), rim && vxRand(x, k, z, 31) < 0.3 ? 2 : 0);
+      }
+    }
+    vxStar(head, 0, y0 + 19, 1, 4.2, 0xffe27a, 3);
+  },
+});
+Object.assign(VX_TOPS, {
+  /** Samichlaus-Mantel */
+  xsanta(P) {
+    const c = VX_XMAS.red;
+    P.torso.paint((v) => (v.y >= 0 ? (Math.abs(v.x + 0.5) < 1.2 && v.z >= 2 ? vxFur(v.x, v.y, v.z) : c) : null));
+    vxRing(P.torso, -5, -3, 4, 2, 0, 1, vxFur); vxRing(P.torso, -5, -3, 4, 2, 10, 1, vxFur);
+    vxRing(P.torso, -5, -3, 4, 2, 3, 1, () => 0x1f2430); vxRing(P.torso, -5, -3, 4, 2, 4, 1, () => 0x1f2430);
+    P.torso.box(-2, 3, 3, 1, 4, 3, VX_XMAS.gold, 3); P.torso.box(-1, 3, 4, 0, 4, 4, VX_XMAS.gold, 3);
+    for (const arm of [P.armR, P.armL]) { arm.paint((v) => (v.y >= -8 ? c : null)); for (const y of [-8, -7]) vxRing(arm, -2, -3, 1, 2, y, 1, vxFur); }
+  },
+  /** Elfen-Wams mit Zackenkragen und Goldknöpfen */
+  xelf(P) {
+    const c = VX_XMAS.green;
+    P.torso.paint((v) => (v.y >= 0 ? c : null));
+    for (let x = -5; x <= 4; x++) for (const z of [2, -3]) { P.torso.recolor(x, 10, z, VX_XMAS.red); P.torso.recolor(x, 9, z, (x + 10) % 2 ? VX_XMAS.red : c); }
+    for (const x of [-5, 4]) for (let z = -3; z <= 2; z++) { P.torso.recolor(x, 10, z, VX_XMAS.red); P.torso.recolor(x, 9, z, (z + 10) % 2 ? VX_XMAS.red : c); }
+    for (const y of [2, 5, 8]) P.torso.box(-1, y, 3, 0, y, 3, VX_XMAS.gold, 3);
+    vxRing(P.torso, -5, -3, 4, 2, 3, 1, () => VX_XMAS.red);
+    P.torso.box(-1, 3, 4, 0, 3, 4, VX_XMAS.gold, 3);
+    for (let x = -5; x <= 4; x++) for (const z of [2, -3]) if ((x + 10) % 2) P.torso.recolor(x, 0, z, VX_XMAS.red);
+    for (const arm of [P.armR, P.armL]) { arm.paint((v) => (v.y >= -8 ? (v.y % 2 ? VX_XMAS.red : 0xffffff) : null)); vxRing(arm, -2, -3, 1, 2, -8, 1, () => c); }
+  },
+  /** Weihnachtspulli mit Rentier und Schneeflocken */
+  xsweater(P) {
+    const c = 0xc1272d, w = 0xffffff, g = VX_XMAS.green;
+    vxTagAll(P, 'knit');
+    const pat = (v) => (v.y === 1 || v.y === 9 ? ((v.x + v.z + 20) % 2 ? w : g) : v.y === 2 || v.y === 8 ? g : (v.y === 5 && (v.x + v.z + 20) % 3 === 0 ? w : c));
+    P.torso.paint((v) => (v.y >= 0 ? pat(v) : null));
+    for (const arm of [P.armR, P.armL]) { arm.paint((v) => (v.y >= -8 ? (v.y === -7 || v.y === -1 ? g : (v.y === -4 && (v.x + v.z + 20) % 2 ? w : c)) : null)); vxRing(arm, -2, -3, 1, 2, -8, 1, () => w); }
+    vxRing(P.torso, -5, -3, 4, 2, 0, 1, () => w);
+    vxSprite(P.torso, ['B..B', 'BBBB', '.BB.', '.BB.', '.RR.'], { B: 0x6b3f1d, R: 0xff3b3b }, -2, 7, 3);
+    P.torso.box(-2, 10, 3, 1, 10, 3, w);
+    vxTagAll(P, null);
+  },
+});
+Object.assign(VX_NECK, {
+  /** Lichterkette (leuchtet) */
+  xlights(T) {
+    for (let x = -6; x <= 5; x++) { const y = 10 - Math.round(3.4 * (1 - ((x + 0.5) / 6) ** 2)); T.set(x, y, 4, 0x14532d); if ((x + 12) % 2 === 0) T.set(x, y - 1, 4, VX_XMAS.lights[((x + 12) / 2) % 5], 2); }
+    for (let x = -6; x <= 5; x++) { const y = 10 - Math.round(1.6 * (1 - ((x + 0.5) / 6) ** 2)); T.set(x, y, -5, 0x14532d); if ((x + 12) % 3 === 0) T.set(x, y - 1, -5, VX_XMAS.lights[(x + 12) % 5], 2); }
+    for (const x of [-6, 5]) for (let z = -4; z <= 3; z++) { T.set(x, 10, z, 0x14532d); if ((z + 8) % 3 === 0) T.set(x, 9, z, VX_XMAS.lights[(z + 8) % 5], 2); }
+  },
+  /** rotes Halsband mit grossem Goldglöckchen */
+  xbell(T) {
+    for (const y of [9, 10]) vxRing(T, -5, -3, 4, 2, y, 1, (x) => ((x + 20) % 4 === 0 ? VX_XMAS.gold : VX_XMAS.red));
+    vxBall(T, -0.5, 6.5, 5, 2.3, VX_XMAS.gold, { mat: 3 });
+    T.box(-1, 5, 7, 0, 5, 7, 0x3b2a1a); T.set(-1, 9, 5, VX_XMAS.gold, 3).set(0, 9, 5, VX_XMAS.gold, 3);
+  },
+});
+Object.assign(VX_GLASSES, {
+  /** Rudolphs rote Leuchtnase */
+  xnose: () => { const s = new VoxSet(); vxBall(s, -0.5, 9, 14, 2.6, (x, y, z) => (x < -1 && y > 9 ? 0xff9a9a : 0xff2d2d), { mat: 2 }); return s; },
+});
+Object.assign(VX_HAND, {
+  xcandy: { x: 2, build() {
+    const s = new VoxSet(), st = (k) => (Math.floor(k / 2) % 2 ? VX_XMAS.red : 0xffffff);
+    for (let y = -4; y <= 15; y++) s.box(0, y, 0, 1, y, 1, st(y + 8), 1);
+    const pts = [[0, 16], [1, 17], [2, 18], [3, 18], [4, 18], [5, 17], [6, 16], [6, 15], [6, 14]];
+    pts.forEach(([x, y], i) => s.box(x, y, 0, x + 1, y, 1, st(i + 25), 1));
+    return s;
+  } },
+  xgift: { z: 3, build() {
+    const s = new VoxSet();
+    s.box(-4, 0, -3, 3, 6, 3, (x, y, z) => (Math.abs(x + 0.5) < 1.1 || Math.abs(z) < 1 ? VX_XMAS.gold : VX_XMAS.red), 1);
+    s.box(-5, 6, -4, 4, 7, 4, (x, y, z) => (Math.abs(x + 0.5) < 1.1 || Math.abs(z) < 1 ? VX_XMAS.gold : 0xb91c1c), 1);
+    for (const sg of [-1, 1]) { vxBall(s, -0.5 + sg * 2.4, 9.4, 0, 1.9, VX_XMAS.gold, { mat: 3 }); }
+    s.box(-1, 8, -1, 0, 9, 0, 0xffe27a, 3);
+    return s;
+  } },
+  xcocoa: { z: 3, build() {
+    const s = new VoxSet();
+    for (let y = 0; y <= 6; y++) for (let x = -3; x <= 2; x++) for (let z = -3; z <= 2; z++) { const d = Math.hypot(x + 0.5, z + 0.5); if (d <= 3.1) s.set(x, y, z, y === 3 ? 0xffffff : VX_XMAS.red, 1); }
+    for (let x = -2; x <= 1; x++) for (let z = -2; z <= 1; z++) if (Math.hypot(x + 0.5, z + 0.5) <= 2.3) s.set(x, 7, z, 0x5b3a1e, 1);
+    vxBall(s, -0.5, 8.3, -0.5, 1.9, 0xffffff, { mat: 1, sy: 0.8 }); s.set(-1, 10, -1, 0xffffff, 1); s.set(0, 9, 0, 0xff9aa8, 1);
+    for (let y = 2; y <= 5; y++) s.set(3, y, 0, VX_XMAS.red, 1); s.set(4, 2, 0, VX_XMAS.red, 1).set(4, 5, 0, VX_XMAS.red, 1).set(5, 3, 0, VX_XMAS.red, 1).set(5, 4, 0, VX_XMAS.red, 1);
+    for (const [x, y, z] of [[-1, 12, 0], [0, 14, -1], [-2, 15, 0]]) s.set(x, y, z, 0xffffff, 2);
+    return s;
+  } },
+  xsparkler: { x: 2, build() {
+    const s = new VoxSet();
+    s.box(0, -4, 0, 0, 12, 0, 0x6b7280, 3);
+    for (let i = 0; i < 26; i++) { const a = vxRand(i, 1, 2, 7) * 6.28, b = vxRand(i, 3, 4, 8) * 3.14, r = 1.5 + vxRand(i, 5, 6, 9) * 4.2; s.set(Math.round(Math.cos(a) * Math.sin(b) * r), 15 + Math.round(Math.cos(b) * r), Math.round(Math.sin(a) * Math.sin(b) * r), i % 3 ? 0xffe27a : 0xffffff, 2); }
+    vxBall(s, 0.5, 15, 0.5, 1.6, 0xfff7d6, { mat: 2 });
+    return s;
+  } },
+  xginger: { z: 2, build() {
+    const s = new VoxSet(), b = 0xb5651d;
+    vxSprite(s, ['..BBBB..', '.BBBBBB.', '.BWBBWB.', '.BBBBBB.', '..BRRB..', 'BBBBBBBB', 'BBBGBBBB', '.BBBBBB.', '..BGBB..', '..BBBB..', '.BBBBBB.', '.BB..BB.', '.BB..BB.'], { B: b, W: 0xffffff, R: 0xff4d4d, G: 0x4ade80 }, -4, 13, 0, 1);
+    for (const v of [...s.m.values()]) s.set(v.x, v.y, 1, v.c === b ? vxShade(b, -0.08) : b, 1);
+    for (const v of [...s.m.values()]) if (v.z === 0) s.set(v.x, v.y, 2, v.c, 1);
+    return s;
+  } },
+});
+Object.assign(VX_BACK, {
+  /** Geschenkesack */
+  xsack(T) {
+    const c = 0xa0522d;
+    for (let x = -7; x <= 6; x++) for (let y = -4; y <= 12; y++) for (let z = -12; z <= -4; z++) {
+      const d = ((x + 0.5) / 7.2) ** 2 + ((y - 3) / 8.4) ** 2 + ((z + 7) / 4.6) ** 2;
+      if (d <= 1 && z <= -4) T.set(x, y, z, vxRand(x, y, z, 51) < 0.1 ? vxShade(c, -0.14) : c);
+    }
+    vxRing(T, -3, -9, 2, -6, 11, 1, () => VX_XMAS.gold, 3);
+    T.box(-4, 12, -10, -1, 15, -7, (x, y, z) => (x === -3 || z === -9 ? VX_XMAS.gold : VX_XMAS.red), 1);
+    T.box(0, 12, -9, 3, 14, -6, (x, y, z) => (x === 1 || z === -8 ? 0xffffff : VX_XMAS.green), 1);
+    vxLine(T, [3, 16, -8], [5, 20, -8], 0xffffff, 1); vxLine(T, [4, 16, -8], [6, 19, -8], VX_XMAS.red, 1); T.set(6, 21, -8, VX_XMAS.red, 1).set(7, 20, -8, 0xffffff, 1);
+    vxLine(T, [-4, 10, -4], [-5, 10, 2], 0xd9c27a); vxLine(T, [3, 10, -4], [4, 10, 2], 0xd9c27a);
+  },
+  /** geschmückter Tannenbaum auf dem Rücken */
+  xtree(T) {
+    T.box(-1, -4, -8, 0, 0, -7, 0x6b3f1d);
+    for (let k = 0; k < 22; k++) {
+      const r = 6.6 * (1 - k / 23) + (k % 5 === 0 ? 1.3 : 0);
+      for (let x = -8; x <= 7; x++) for (let z = -15; z <= -4; z++) {
+        const d = Math.hypot(x + 0.5, z + 7.5);
+        if (d > r || z > -4) continue;
+        const rim = d > r - 1.2, lit = rim && vxRand(x, k, z, 61) < 0.28;
+        T.set(x, 1 + k, z, lit ? VX_XMAS.lights[Math.floor(vxRand(x, k, z, 62) * 5)] : (k % 5 === 0 ? VX_XMAS.green : VX_XMAS.dgreen), lit ? 2 : 0);
+      }
+    }
+    vxStar(T, 0, 26, -6, 4, 0xffe27a, 3);
+  },
+  /** Eiskristall-Flügel (leuchten) */
+  xwings(T) {
+    const c = 0xbfe9ff, w = 0xffffff;
+    for (const s of [-1, 1]) {
+      const X = (k) => (s > 0 ? 4 + k : -5 - k);
+      const arm = (k0, y0, k1, y1) => vxLine(T, [X(k0), y0, -5], [X(k1), y1, -5], (i) => (i % 3 === 0 ? w : c), 2);
+      arm(0, 6, 13, 14); arm(0, 6, 14, 6); arm(0, 6, 11, -3);
+      arm(6, 10, 6, 15); arm(9, 12, 12, 17); arm(8, 6, 11, 9); arm(8, 6, 11, 3); arm(6, 1, 9, 2); arm(6, 1, 5, -3);
+      for (const [k, y] of [[13, 14], [14, 6], [11, -3], [6, 15], [12, 17]]) vxBall(T, X(k), y, -5, 1.2, w, { mat: 2 });
+    }
+  },
+});
+Object.assign(VX_PETS, {
+  /** Rentier mit roter Leuchtnase */
+  xreindeer() {
+    const s = new VoxSet(), c = 0x9c6b3c;
+    s.box(-2, 3, -4, 2, 7, 3, c); s.box(-2, 3, -4, 2, 4, 3, 0xe9d5b0);
+    for (const [x, z] of [[-2, -4], [1, -4], [-2, 2], [1, 2]]) { s.box(x, 0, z, x + 1, 2, z + 1, c); s.box(x, 0, z, x + 1, 0, z + 1, 0x2b1d14); }
+    s.box(-2, 7, 2, 2, 12, 6, c); s.box(-1, 7, 6, 1, 9, 8, 0xe9d5b0);
+    s.box(-1, 9, 9, 0, 10, 9, 0xff2d2d, 2);
+    for (const sg of [-1, 1]) { const bx = sg < 0 ? -2 : 2; vxLine(s, [bx, 13, 4], [bx + sg * 2, 17, 4], 0x6b3f1d); vxLine(s, [bx + sg, 15, 4], [bx + sg * 3, 15, 4], 0x6b3f1d); s.set(bx + sg * 2, 18, 4, 0x6b3f1d); s.box(sg < 0 ? -4 : 3, 11, 3, sg < 0 ? -3 : 4, 12, 4, c); }
+    s.box(-1, 5, -5, 0, 6, -5, 0xffffff);
+    vxRing(s, -2, 2, 2, 6, 7, 1, () => VX_XMAS.red); s.set(0, 6, 7, VX_XMAS.gold, 3);
+    return { s, eyes: [[-3, 21], [3, 21]], front: 13 };
+  },
+  /** Schneemann mit Hut und Schal */
+  xsnowman() {
+    const s = new VoxSet(), w = 0xf8fbff;
+    vxBall(s, 0, 3.4, 0, 4.4, w); vxBall(s, 0, 9.4, 0, 3.4, w); vxBall(s, 0, 14.2, 0, 2.7, w);
+    s.box(-3, 16, -3, 2, 16, 2, 0x1f2430); s.box(-2, 17, -2, 1, 19, 1, 0x1f2430); for (let x = -2; x <= 1; x++) s.set(x, 17, 2, VX_XMAS.red);
+    s.box(-1, 14, 3, 0, 14, 5, 0xf97316);
+    vxRing(s, -2, -2, 1, 1, 12, 1, () => VX_XMAS.red); s.box(1, 9, 3, 2, 11, 3, VX_XMAS.red);
+    for (const y of [5, 8, 10]) s.set(0, y, y === 5 ? 4 : 3, 0x1f2430);
+    vxLine(s, [3, 10, 0], [7, 13, 0], 0x6b3f1d); vxLine(s, [-4, 10, 0], [-8, 13, 0], 0x6b3f1d); s.set(7, 14, 1, 0x6b3f1d).set(-8, 14, 1, 0x6b3f1d);
+    return { s, eyes: [[-3, 30], [2, 30]], front: 5 };
+  },
+});
+Object.assign(VX_SHOES, {
+  /** Elfenschuhe mit Schnabelspitze und Glöckchen */
+  xelf(P) {
+    const o = { c: VX_XMAS.green };
+    vxShoeBase(P, o, 3, { sole: VX_XMAS.red, front: 6, extra: (leg, x0, x1, b) => {
+      const xm = x0 + 2;
+      leg.box(xm, b + 1, 7, xm + 1, b + 2, 8, VX_XMAS.green, 1); leg.box(xm, b + 3, 8, xm + 1, b + 4, 9, VX_XMAS.green, 1); leg.box(xm, b + 5, 8, xm + 1, b + 5, 8, VX_XMAS.green, 1);
+      leg.set(xm, b + 6, 8, VX_XMAS.gold, 3); leg.set(xm + 1, b + 6, 8, VX_XMAS.gold, 3);
+      leg.box(x0, b + 3, -4, x1, b + 3, 5, (x, y, z) => ((x + z + 40) % 2 ? VX_XMAS.red : 0xffffff), 1);
+    } });
   },
 });

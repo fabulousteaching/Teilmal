@@ -173,7 +173,41 @@ function w3WalletHTML() {
   if (m === 'off') return '<span class="w3-preview-tag">Shop bei deiner Klasse ausgeschaltet</span>';
   return '<span class="w3-preview-tag" title="Mit dem Login-Kärtchen anmelden">👀 Vorschau – zum Einkaufen anmelden</span>';
 }
-const w3Cats = () => (W3V.page === 'garage' ? CAR_CATS : A3_CATS);
+/* Advent: eigener Reiter ganz vorne, solange die Saison läuft */
+const W3_XMAS_NOTE = { t: 'info', html: `🎄 <strong>Nur in der Adventszeit!</strong> Diese Teile gibt es bis am ${W3_SEASONS.xmas.until}. Danach verschwinden sie – und kommen im nächsten Advent wieder, wenn du sie gekauft hast.` };
+const A3_XMAS_CAT = { id: 'xmas', icon: '🎄', name: 'Advent', groups: [W3_XMAS_NOTE,
+  ...[['hat', 'Auf dem Kopf'], ['top', 'Anziehen'], ['shoes', 'Schuhe'], ['neck', 'Um den Hals'], ['glasses', 'Im Gesicht'], ['hand', 'In der Hand'], ['back', 'Am Rücken'], ['pet', 'Begleiter'], ['effect', 'Effekte']]
+    .map(([slot, label]) => ({ t: 'items', slot, cat: 'xmas', label }))] };
+const CAR_XMAS_CAT = { id: 'xmas', icon: '🎄', name: 'Advent', groups: [W3_XMAS_NOTE,
+  ...[['body', 'Karts'], ['pattern', 'Muster'], ['rims', 'Felgen'], ['flames', 'Flammen'], ['glow', 'Unterboden-Licht'], ['topper', 'Dach-Deko']].map(([slot, label]) => ({ t: 'items', slot, cat: 'xmas', label }))] };
+const w3Cats = () => { const base = W3V.page === 'garage' ? CAR_CATS : A3_CATS; return w3SeasonOn('xmas') ? [W3V.page === 'garage' ? CAR_XMAS_CAT : A3_XMAS_CAT, ...base] : base; };
+/** Einmalige Einblendung für Kinder: „Neu: Advents-Skins!“ (pro Kind und Jahr einmal) */
+function w3SeasonNews() {
+  try {
+    if (!w3SeasonOn('xmas') || typeof isKid !== 'function' || !isKid() || (typeof avatarOn === 'function' && !avatarOn())) return;
+    if (document.getElementById('w3-news') || document.querySelector('.modal-wrap')) return;
+    const key = `fab.news.xmas.${new Date().getFullYear()}.${typeof kid === 'object' ? kid.username : ''}`;
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, '1');
+    const el = document.createElement('div');
+    el.id = 'w3-news'; el.className = 'w3-news'; el.setAttribute('role', 'status');
+    el.innerHTML = `<span class="w3-news-emo" aria-hidden="true">🎄</span><div><strong>Neu: Advents-Skins!</strong><small>${w3Garage() ? 'Samichlaus-Mantel, Rentier, Schlitten-Kart und mehr' : 'Samichlaus-Mantel, Rentier, Elfenmütze und mehr'} – nur bis am ${W3_SEASONS.xmas.until}.</small></div>
+      <button type="button" class="btn primary small" data-action="w3-news-go">Anschauen</button><button type="button" class="icon-btn subtle" data-action="w3-news-close" aria-label="Schliessen">✕</button>`;
+    document.body.appendChild(el);
+    setTimeout(() => el.classList.add('in'), 30);
+    setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 500); }, 14000);
+  } catch { /* egal */ }
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest?.('[data-action="w3-news-go"], [data-action="w3-news-close"]');
+    if (!b) return;
+    document.getElementById('w3-news')?.remove();
+    if (b.dataset.action === 'w3-news-go') { try { W3V.cat.avatar = 'xmas'; } catch { /* */ } if (typeof go === 'function') go('avatar'); }
+  });
+  setTimeout(w3SeasonNews, 4000);
+  setInterval(w3SeasonNews, 20000); // auch wenn sich das Kind erst später anmeldet
+}
 const w3Pre = () => W3_PRE[W3V.page];
 const w3D = () => W3V.draft[w3Pre()];
 

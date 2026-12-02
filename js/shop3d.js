@@ -5,7 +5,8 @@
  *  - Jedes Teil hat eine feste Nummer (id), Kategorie, Platz (slot), Preis, Seltenheit und manchmal eine Freischaltbedingung
  *    («ab 60 gesammelten Münzen»). Grundlegendes (Hautfarbe, Augen, Frisuren, Alltagskleider, Brillen, Farben) ist gratis.
  *  - Preise und Freischaltung prüft die Datenbank (fab_avatar_items); Kaufen ist dort atomar und doppelt kaufen kostet nichts.
- *  - Gekauftes bleibt für immer. Kein echtes Geld, keine Zufallskisten, kein Zeitdruck.
+ *  - Gekauftes bleibt für immer. Kein echtes Geld, keine Zufallskisten.
+ *  - Saison-Teile (Advent): nur in der Saison im Shop und am Avatar/Kart sichtbar; gekaufte kommen im nächsten Jahr wieder.
  *  - Avatar (avatar3d) und Kart (garage) werden pro Konto gespeichert; die Datenbank lässt nur gekaufte Teile zu.
  * Ohne Anmeldung (oder als Lehrperson) ist alles eine Vorschau, die nur auf diesem Gerät gespeichert wird.
  *
@@ -53,9 +54,20 @@ const W3_PAINT = [0xff5a36, 0xe2483d, 0xf97316, 0xf5c518, 0x84cc16, 0x16a34a, 0x
    [wert, name, icon, preis, extras] – extras: c = wie viele Farben wählbar (0, 1, 2), u = ab so vielen gesammelten Münzen */
 const W3_RARITY = { basic: 'Basis', common: 'Normal', rare: 'Gold', epic: 'Episch', legend: 'Legendär' };
 const w3Rarity = (p) => (!p ? 'basic' : p <= 10 ? 'common' : p <= 20 ? 'rare' : p <= 35 ? 'epic' : 'legend');
+/* Saisons: Teile mit s = 'xmas' gibt es nur in dieser Zeit (jedes Jahr). [Monat, Tag], beide Tage eingeschlossen.
+   Gleich in der Datenbank (avatar.sql: fab_season_on) – dort wird das Kaufen ausserhalb der Saison abgelehnt. */
+const W3_SEASONS = { xmas: { name: 'Advent', icon: '🎄', from: [11, 27], to: [12, 26], until: '26. Dezember' } };
+function w3SeasonOn(id, now = (typeof window !== 'undefined' && window.__w3Now) || new Date()) {
+  const s = W3_SEASONS[id];
+  if (!s) return true;
+  const k = (now.getMonth() + 1) * 100 + now.getDate(), a = s.from[0] * 100 + s.from[1], b = s.to[0] * 100 + s.to[1];
+  return a <= b ? k >= a && k <= b : k >= a || k <= b;
+}
+/** Darf dieses Teil gerade gezeigt und getragen werden? */
+const w3InSeason = (it) => !it?.season || w3SeasonOn(it.season);
 function w3Items(pre, slot, list, cat = slot) {
   return list.map(([v, name, icon, price = 0, x = {}]) => ({
-    id: `${pre}:${slot}:${v}`, pre, slot, v, name, icon, price, cat, colors: x.c ?? 1, under: !!x.under, unlock: x.u ? { earned: x.u } : null, rarity: w3Rarity(price),
+    id: `${pre}:${slot}:${v}`, pre, slot, v, name, icon, price, cat: x.s || cat, colors: x.c ?? 1, under: !!x.under, unlock: x.u ? { earned: x.u } : null, rarity: x.r || w3Rarity(price), season: x.s || null,
   }));
 }
 const A3_ITEMS = [
@@ -144,9 +156,30 @@ CAR_ITEMS.push(
   ...w3Items('car', 'topper', [['none', 'Nichts', '—', 0, { c: 0 }], ['flag', 'Fähnchen', '🚩', 8, { c: 0 }], ['antenna', 'Antennen-Ball', '🔴', 10, { c: 0 }], ['duck', 'Gummiente', '🐤', 15, { c: 0 }],
     ['propeller', 'Propeller', '🚁', 18, { c: 0 }], ['siren', 'Blaulicht', '🚨', 25, { c: 0 }], ['crown', 'Krone', '👑', 32, { c: 0 }], ['unicorn', 'Einhorn-Horn', '🦄', 40, { c: 0, u: 80 }], ['trophy', 'Pokal', '🏆', 48, { c: 0, u: 120 }]]),
 );
+/* ---------------- ADVENT: Weihnachts-Teile (nur in der Adventszeit; höchste Stufe, bewusst günstig) ---------------- */
+const X = (price) => ({ c: 0, r: 'legend', s: 'xmas' });
+A3_ITEMS.push(
+  ...w3Items('a3', 'hat', [['xsanta', 'Samichlaus-Mütze', '🎅', 10, X()], ['xelf', 'Elfenmütze', '🧝', 10, X()], ['xstar', 'Leuchtstern', '🌟', 12, X()], ['xrudolph', 'Rudolph-Geweih', '🦌', 12, X()], ['xtree', 'Tannenbaum-Hut', '🎄', 14, X()]]),
+  ...w3Items('a3', 'top', [['xsanta', 'Samichlaus-Mantel', '🎅', 14, X()], ['xelf', 'Elfen-Wams', '🧝', 12, X()], ['xsweater', 'Weihnachtspulli', '🧶', 10, X()]]),
+  ...w3Items('a3', 'shoes', [['xelf', 'Elfenschuhe', '🔔', 10, X()]]),
+  ...w3Items('a3', 'neck', [['xlights', 'Lichterkette', '💡', 8, X()], ['xbell', 'Goldglöckchen', '🔔', 8, X()]]),
+  ...w3Items('a3', 'glasses', [['xnose', 'Rudolph-Nase', '🔴', 8, X()]]),
+  ...w3Items('a3', 'hand', [['xcandy', 'Zuckerstange', '🍭', 8, X()], ['xgift', 'Geschenk', '🎁', 8, X()], ['xcocoa', 'Heisse Schoggi', '☕', 8, X()], ['xsparkler', 'Wunderkerze', '🎇', 10, X()], ['xginger', 'Lebkuchenmann', '🍪', 8, X()]]),
+  ...w3Items('a3', 'back', [['xsack', 'Geschenkesack', '🎁', 12, X()], ['xtree', 'Tannenbaum', '🎄', 14, X()], ['xwings', 'Eiskristall-Flügel', '❄️', 15, X()]]),
+  ...w3Items('a3', 'pet', [['xreindeer', 'Rentier', '🦌', 15, X()], ['xsnowman', 'Schneemann', '⛄', 15, X()]]),
+  ...w3Items('a3', 'effect', [['xsnow', 'Sternenschnee', '🌠', 12, X()], ['xgifts', 'Geschenkeregen', '🎁', 12, X()], ['xlights', 'Lichterzauber', '✨', 12, X()]]),
+);
+CAR_ITEMS.push(
+  ...w3Items('car', 'body', [['xsleigh', 'Rentier-Schlitten', '🛷', 15, X()], ['xgift', 'Geschenk-Kart', '🎁', 15, X()]]),
+  ...w3Items('car', 'pattern', [['xcandy', 'Zuckerstange', '🍭', 8, X()], ['xsnow', 'Schneeflocken', '❄️', 8, X()]]),
+  ...w3Items('car', 'rims', [['xcandy', 'Pfefferminz', '🍬', 8, X()], ['xstar', 'Goldstern', '⭐', 10, X()]]),
+  ...w3Items('car', 'flames', [['xsnow', 'Schneesturm', '🌨️', 10, X()], ['xmas', 'Rot-Grün', '🎄', 10, X()]]),
+  ...w3Items('car', 'glow', [['xmas', 'Weihnachtslichter', '🎄', 10, X()]]),
+  ...w3Items('car', 'topper', [['xtree', 'Tännchen', '🎄', 10, X()], ['xstar', 'Leuchtstern', '🌟', 10, X()], ['xsanta', 'Samichlaus-Mütze', '🎅', 10, X()]]),
+);
 const W3_ITEM = Object.fromEntries([...A3_ITEMS, ...CAR_ITEMS].map((i) => [i.id, i]));
 const w3Item = (pre, slot, v) => W3_ITEM[`${pre}:${slot}:${v}`];
-const w3Slot = (pre, slot) => (pre === 'a3' ? A3_ITEMS : CAR_ITEMS).filter((i) => i.slot === slot);
+const w3Slot = (pre, slot) => (pre === 'a3' ? A3_ITEMS : CAR_ITEMS).filter((i) => i.slot === slot && w3InSeason(i));
 
 /* ---------------- Grundausstattung ---------------- */
 const A3_DEFAULT = {
@@ -175,7 +208,7 @@ function w3Clean(pre, raw) {
     else if (typeof D[k] === 'number' && k !== 'v' && k !== 'num') { if (isCol(v) || (k === 'hairC' && v === 'rainbow')) c[k] = v; }
     else if (k === 'num') c[k] = Math.min(99, Math.max(1, Math.round(+v) || 1));
     else if (k === 'hairC') c[k] = v === 'rainbow' || isCol(v) ? v : D[k];
-    else if (typeof D[k] === 'string') { if (w3Item(pre, k, v)) c[k] = v; }
+    else if (typeof D[k] === 'string') { if (w3InSeason(w3Item(pre, k, v)) && w3Item(pre, k, v)) c[k] = v; } // Saison vorbei: Grundausstattung (gekauft bleibt es)
   }
   if (pre === 'a3' && r.hairC === 'rainbow') c.hairC = 'rainbow';
   return c;
@@ -318,7 +351,7 @@ async function w3Buy(it) {
   } catch (e) {
     const m = `${e?.message || ''}`;
     toast(/not_enough/.test(m) ? 'Nicht genug Münzen.' : /shop_off/.test(m) ? 'Der Shop ist gerade geschlossen.' : /locked/.test(m) ? 'Dieses Teil ist noch nicht freigeschaltet.'
-      : /no_item/.test(m) ? 'Dieses Teil gibt es im Shop noch nicht. Deine Lehrperson muss die Datenbank aktualisieren (avatar.sql).' : 'Kaufen hat nicht geklappt. Bist du online?', 'bad');
+      : /season_over/.test(m) ? 'Dieses Teil gibt es nur in der Adventszeit.' : /no_item/.test(m) ? 'Dieses Teil gibt es im Shop noch nicht. Deine Lehrperson muss die Datenbank aktualisieren (avatar.sql).' : 'Kaufen hat nicht geklappt. Bist du online?', 'bad');
     return false;
   } finally { W3.busy = false; }
 }

@@ -134,6 +134,32 @@ create index if not exists fab_coin_log_kid on public.fab_coin_log (kid_key, at 
 alter table public.fab_coin_log enable row level security;
 revoke all on public.fab_coin_log from anon, authenticated;
 
+-- =============================================================================================
+-- Saison-Teile: nur in der Saison kaufbar (Advent: 27. November bis 26. Dezember, jedes Jahr).
+-- Gekauftes bleibt im Besitz; ausserhalb der Saison blendet die App die Teile aus und zeigt die Grundausstattung.
+-- =============================================================================================
+alter table public.fab_avatar_items add column if not exists season text;
+create or replace function public.fab_season_on(p_season text, p_day date default current_date)
+returns boolean
+language sql immutable set search_path = '' as $$
+  select case when p_season is null then true
+    when p_season = 'xmas' then (extract(month from p_day)::int * 100 + extract(day from p_day)::int) between 1127 and 1226
+    else false end;
+$$;
+revoke execute on function public.fab_season_on(text, date) from public, anon, authenticated;
+insert into public.fab_avatar_items (id, price, min_earned, season) values
+  ('a3:hat:xsanta', 10, 0, 'xmas'), ('a3:hat:xelf', 10, 0, 'xmas'), ('a3:hat:xstar', 12, 0, 'xmas'), ('a3:hat:xrudolph', 12, 0, 'xmas'),
+  ('a3:hat:xtree', 14, 0, 'xmas'), ('a3:top:xsanta', 14, 0, 'xmas'), ('a3:top:xelf', 12, 0, 'xmas'), ('a3:top:xsweater', 10, 0, 'xmas'),
+  ('a3:shoes:xelf', 10, 0, 'xmas'), ('a3:neck:xlights', 8, 0, 'xmas'), ('a3:neck:xbell', 8, 0, 'xmas'), ('a3:glasses:xnose', 8, 0, 'xmas'),
+  ('a3:hand:xcandy', 8, 0, 'xmas'), ('a3:hand:xgift', 8, 0, 'xmas'), ('a3:hand:xcocoa', 8, 0, 'xmas'), ('a3:hand:xsparkler', 10, 0, 'xmas'),
+  ('a3:hand:xginger', 8, 0, 'xmas'), ('a3:back:xsack', 12, 0, 'xmas'), ('a3:back:xtree', 14, 0, 'xmas'), ('a3:back:xwings', 15, 0, 'xmas'),
+  ('a3:pet:xreindeer', 15, 0, 'xmas'), ('a3:pet:xsnowman', 15, 0, 'xmas'), ('a3:effect:xsnow', 12, 0, 'xmas'), ('a3:effect:xgifts', 12, 0, 'xmas'),
+  ('a3:effect:xlights', 12, 0, 'xmas'), ('car:body:xsleigh', 15, 0, 'xmas'), ('car:body:xgift', 15, 0, 'xmas'), ('car:pattern:xcandy', 8, 0, 'xmas'),
+  ('car:pattern:xsnow', 8, 0, 'xmas'), ('car:rims:xcandy', 8, 0, 'xmas'), ('car:rims:xstar', 10, 0, 'xmas'), ('car:flames:xsnow', 10, 0, 'xmas'),
+  ('car:flames:xmas', 10, 0, 'xmas'), ('car:glow:xmas', 10, 0, 'xmas'), ('car:topper:xtree', 10, 0, 'xmas'), ('car:topper:xstar', 10, 0, 'xmas'),
+  ('car:topper:xsanta', 10, 0, 'xmas')
+on conflict (id) do update set price = excluded.price, min_earned = excluded.min_earned, season = excluded.season;
+
 -- Einstellungen der Lehrperson (gelten für alle ihre Klassen, in beiden Tools):
 -- {"on": true, "coins": true, "shop": true, "games": true, "perCoin": 10, "dayMax": 40, "modes": {"write": 1, "cards": 0}}
 create table if not exists public.fab_teacher_settings (
@@ -332,16 +358,17 @@ $$;
 create or replace function public.fab_avatar_buy(p_app text, p_token uuid, p_item text)
 returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare k text; pr integer; me integer; a public.fab_avatars;
+declare k text; pr integer; me integer; se text; a public.fab_avatars;
 begin
   k := public.fab_kid_key(p_app, p_token);
   if k is null then raise exception 'session_invalid' using errcode = 'P0001'; end if;
   if not coalesce((public.fab_kid_cfg(p_app, p_token) ->> 'shop')::boolean, true) then raise exception 'shop_off' using errcode = 'P0001'; end if;
-  select price, min_earned into pr, me from public.fab_avatar_items where id = p_item;
+  select price, min_earned, season into pr, me, se from public.fab_avatar_items where id = p_item;
   if pr is null then raise exception 'no_item' using errcode = 'P0001'; end if;
   insert into public.fab_avatars (kid_key) values (k) on conflict do nothing;
   select * into a from public.fab_avatars where kid_key = k for update;
   if p_item = any (a.owned) then return public.fab_avatar_state(k, public.fab_kid_cfg(p_app, p_token)); end if;
+  if not public.fab_season_on(se) then raise exception 'season_over' using errcode = 'P0001'; end if;   -- Saison-Teile nur in der Saison
   if a.earned < coalesce(me, 0) then raise exception 'locked' using errcode = 'P0001'; end if;
   if a.coins < pr then raise exception 'not_enough' using errcode = 'P0001'; end if;
   update public.fab_avatars set coins = coins - pr, spent = spent + pr, owned = array_append(owned, p_item), updated_at = now() where kid_key = k;
