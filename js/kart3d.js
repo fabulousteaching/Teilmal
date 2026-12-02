@@ -418,8 +418,11 @@ const KART_FLAMES = {
   sun: ['rgba(255,255,255,1)', 'rgba(255,230,120,0)', 0xfff7d6],
   ice: ['rgba(240,255,255,1)', 'rgba(120,220,255,0)', 0xd9f7ff],
   shadow: ['rgba(200,160,255,1)', 'rgba(40,0,80,0)', 0x8b5cf6],
+  // Advent
+  xsnow: ['rgba(255,255,255,1)', 'rgba(170,220,255,0)', 0xffffff],
+  xmas: ['rgba(255,255,255,1)', 'rgba(255,255,255,0)', 0xff3030],
 };
-const KART_GLOWS = { cyan: 0x22d3ee, pink: 0xf472b6, green: 0x4ade80, gold: 0xfacc15, violet: 0xa78bfa, rainbow: 0xff4040, red: 0xef4444, orange: 0xfb923c, white: 0xf8fafc };
+const KART_GLOWS = { cyan: 0x22d3ee, pink: 0xf472b6, green: 0x4ade80, gold: 0xfacc15, violet: 0xa78bfa, rainbow: 0xff4040, red: 0xef4444, orange: 0xfb923c, white: 0xf8fafc, xmas: 0xef4444 };
 const kartLookOf = (look) => ({ ...KART_LOOK0, ...(look || {}) });
 
 function kartRimTex(style = 'classic') {
