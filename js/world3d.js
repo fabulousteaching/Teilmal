@@ -277,7 +277,7 @@ function w3TryBanner() {
       return `<li><span class="w3-try-name">${it.icon} ${esc(it.name)} <i class="w3-rar-dot r-${it.rarity}">${W3_RARITY[it.rarity]}</i></span>${btn}</li>`;
     }).join('')}</ul>
     ${list.length > 1 && m === 'kid' ? `<p class="small muted">Zusammen ${total} Münzen.</p>` : ''}
-    <button class="btn small ghost" data-action="w3-untry">↩︎ ${list.length === 1 ? 'Wieder ausziehen' : 'Alles wieder ausziehen'}</button>`;
+    <button class="btn small ghost w3-untry" data-action="w3-untry" title="${list.length === 1 ? 'Wieder ausziehen' : 'Alles wieder ausziehen'}">↩︎ <span>${list.length === 1 ? 'Wieder ausziehen' : 'Alles wieder ausziehen'}</span></button>`;
 }
 function w3StatusShow() {
   const el = document.getElementById('w3-status');
