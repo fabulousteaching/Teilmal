@@ -1900,7 +1900,22 @@ function vxFigure(T, look, { lite = false } = {}) {
   const decalMat = new T.MeshStandardMaterial({ map: faceTex({}), transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   const decal = lite ? { test: (v) => (v.tag === 'skin' || v.tag === 'face') && v.z >= 1 && v.y >= 0, uv: (x, y) => [(x * 2 + 12) / 24, (y * 2) / 24] }
     : { test: (v) => (v.tag === 'skin' || v.tag === 'face') && v.z >= 2 && v.y >= 0, uv: (x, y) => [(x + 12) / 24, y / 24] };
-  G.head = mk(F.head, 0, VOX.NECK - VOX.HIP, 0, G.torso, { decal, decalMat });
+  // Kopf und Haare/Hüte als zwei getrennte Formen: so wird der Haaransatz eine weiche Kante statt einer Treppe aus Würfeln
+  let headSet = F.head, hairSet = null;
+  if (!lite && VOX.smooth && VOX.splitHair !== false) {
+    const skull = new VoxSet(); skull.tag = 'skin';
+    skull.box(-12, 0, -12, 11, 23, 11, look.skin);
+    vxCarve(skull, { x0: -12, x1: 11, y0: 0, y1: 23, z0: -12, z1: 11 }, 3);
+    hairSet = new VoxSet();
+    for (const v of F.head.m.values()) {
+      if (v.tag === 'skin' || v.tag === 'face') { if (skull.has(v.x, v.y, v.z) || v.tag === 'face') skull.set(v.x, v.y, v.z, v.c, v.mat, v.tag); }
+      else hairSet.set(v.x, v.y, v.z, v.c, v.mat, v.tag);
+    }
+    headSet = skull;
+    if (!hairSet.m.size) hairSet = null;
+  }
+  G.head = mk(headSet, 0, VOX.NECK - VOX.HIP, 0, G.torso, { decal, decalMat });
+  if (hairSet) G.head.add(vxMesh(T, hairSet));
   if (look.glasses && VX_GLASSES[look.glasses.id] && !lite) G.head.add(vxMesh(T, VX_GLASSES[look.glasses.id](look.glasses), { iter: 2 }));
   G.armR = mk(F.armR, VOX.ARM_X, VOX.SHOULDER - VOX.HIP, 0, G.torso);
   G.armL = mk(F.armL, -VOX.ARM_X, VOX.SHOULDER - VOX.HIP, 0, G.torso);
