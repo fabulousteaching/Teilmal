@@ -15,7 +15,7 @@
 'use strict';
 
 // Gebaut wird zuerst grob (1 Voxel = 6 cm), dann jedes Voxel in 2×2×2 feine Voxel geteilt (3 cm) für Gesicht und Verzierungen.
-const VOX = { S: 0.03, LEG: 13, HIP: 13, NECK: 24, SHOULDER: 23, ARM_X: 7, smooth: true, round: 14 };
+const VOX = { S: 0.03, LEG: 13, HIP: 13, NECK: 24, SHOULDER: 23, ARM_X: 7, smooth: true, round: 14, studio: true };
 
 /* ---------------- Voxel-Menge ---------------- */
 const vxK = (x, y, z) => ((x + 256) * 512 + (y + 256)) * 512 + (z + 256);
@@ -269,7 +269,40 @@ function vxFieldRefine(P, N, nv, set, sigma, project = true) {
     N[i * 3] = mx / l; N[i * 3 + 1] = my / l; N[i * 3 + 2] = mz / l;
   }
 }
-function vxSmoothGeometry(T, set, { iter = VOX.round, ao = 0, noise = 0, seed = 0, decal = null, field = 0, project = true } = {}) {
+/** Studio-Look: Farben weich ineinander verlaufen lassen statt Klötzchen-Flecken.
+ *  Jede Ecke einer Fläche mischt sich mit den Ecken daneben – aber nur mit ähnlichen Farben (gleicher Stoff),
+ *  damit Kanten wie Haar/Haut, Gürtel/Kleid oder Streifen scharf bleiben. Ergebnis: Farbe je Flächenecke (r, g, b). */
+function vxSoftColors(quads, nv, nb, iters = 5, lim = 0.2) {
+  const n = quads.length * 4, lim2 = lim * lim;
+  let C = new Float32Array(n * 3), O = new Float32Array(n * 3);
+  const vid = new Int32Array(n), mat = new Int8Array(n), first = new Int32Array(nv).fill(-1), next = new Int32Array(n);
+  for (let qi = 0; qi < quads.length; qi++) {
+    const q = quads[qi];
+    for (let t = 0; t < 4; t++) {
+      const e = qi * 4 + t, k = q.k[t];
+      C[e * 3] = q.c[0] * k; C[e * 3 + 1] = q.c[1] * k; C[e * 3 + 2] = q.c[2] * k;
+      vid[e] = q.idx[t]; mat[e] = q.mat; next[e] = first[vid[e]]; first[vid[e]] = e;
+    }
+  }
+  const nbA = nb.map((s) => Int32Array.from(s));
+  for (let it = 0; it < iters; it++) {
+    for (let e = 0; e < n; e++) {
+      const m = mat[e], e3 = e * 3, cr = C[e3], cg = C[e3 + 1], cb = C[e3 + 2];
+      if (m === 2) { O[e3] = cr; O[e3 + 1] = cg; O[e3 + 2] = cb; continue; } // Leuchtendes bleibt, wie es ist
+      let r = cr * 2, g = cg * 2, b = cb * 2, w = 2;
+      const v = vid[e], a = nbA[v];
+      for (let k = -1; k < a.length; k++) for (let j = first[k < 0 ? v : a[k]]; j >= 0; j = next[j]) {
+        if (j === e || mat[j] !== m) continue;
+        const j3 = j * 3, dr = C[j3] - cr, dg = C[j3 + 1] - cg, db = C[j3 + 2] - cb;
+        if (dr * dr + dg * dg + db * db < lim2) { r += C[j3]; g += C[j3 + 1]; b += C[j3 + 2]; w++; }
+      }
+      O[e3] = r / w; O[e3 + 1] = g / w; O[e3 + 2] = b / w;
+    }
+    const tmp = C; C = O; O = tmp;
+  }
+  return C;
+}
+function vxSmoothGeometry(T, set, { iter = VOX.round, ao = 0, noise = 0, seed = 0, decal = null, field = 0, project = true, soft = VX_STUDIO } = {}) {
   const S = VOX.S;
   const vid = new Map(), P = [];
   const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
@@ -349,7 +382,16 @@ function vxSmoothGeometry(T, set, { iter = VOX.round, ao = 0, noise = 0, seed = 
   // Dreiecke je Material
   const per = new Map();
   const dPos = [], dNor = [], dUv = [];
-  for (const q of quads) {
+  // Studio-Look: weiche Farbverläufe, dazu ein sanfter Verlauf von unten (etwas dunkler) nach oben
+  let SC = null, gy0 = 0, gyh = 1;
+  if (soft && quads.length) {
+    SC = vxSoftColors(quads, nv, nb);
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < nv; i++) { const y = P[i * 3 + 1]; if (y < lo) lo = y; if (y > hi) hi = y; }
+    gy0 = lo; gyh = (hi - lo) || 1;
+  }
+  for (let qi = 0; qi < quads.length; qi++) {
+    const q = quads[qi];
     let g = per.get(q.mat);
     if (!g) { g = { pos: [], nor: [], col: [] }; per.set(q.mat, g); }
     const order = q.k[0] + q.k[2] < q.k[1] + q.k[3] ? [1, 2, 3, 1, 3, 0] : [0, 1, 2, 0, 2, 3];
@@ -357,7 +399,8 @@ function vxSmoothGeometry(T, set, { iter = VOX.round, ao = 0, noise = 0, seed = 
       const i = q.idx[t];
       g.pos.push(P[i * 3] * S, P[i * 3 + 1] * S, P[i * 3 + 2] * S);
       g.nor.push(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]);
-      g.col.push(q.c[0] * q.k[t], q.c[1] * q.k[t], q.c[2] * q.k[t]);
+      if (SC && q.mat !== 2) { const e = (qi * 4 + t) * 3, gk = 0.86 + 0.16 * ((P[i * 3 + 1] - gy0) / gyh); g.col.push(SC[e] * gk, SC[e + 1] * gk, SC[e + 2] * gk); }
+      else g.col.push(q.c[0] * q.k[t], q.c[1] * q.k[t], q.c[2] * q.k[t]);
       if (q.dec) { dPos.push(P[i * 3] * S, P[i * 3 + 1] * S, P[i * 3 + 2] * S); dNor.push(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]); dUv.push(...decal.uv(P[i * 3], P[i * 3 + 1], P[i * 3 + 2])); }
     }
   }
@@ -396,10 +439,25 @@ function vxMaterials(T) {
   VX_MATS = { T, list };
   return list;
 }
+/** Figuren im Studio-Look (nur die Avatare, nicht die Spielwelten): Haut und Stoff leicht samtig mit feinem Glanz,
+ *  Kunststoff wie lackiert. VX_STUDIO ist nur an, während eine Figur gebaut wird (siehe vxFigure). */
+let VX_STUDIO = false, VX_FIG_MATS = null;
+function vxFigMaterials(T) {
+  if (VX_FIG_MATS && VX_FIG_MATS.T === T) return VX_FIG_MATS.list;
+  const base = vxMaterials(T);
+  if (!T.MeshPhysicalMaterial) return base;
+  const list = [
+    new T.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.6, metalness: 0, sheen: 0.12, sheenRoughness: 0.5, sheenColor: new T.Color(0xffe9d2), clearcoat: 0.2, clearcoatRoughness: 0.45 }),
+    new T.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.2, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.12 }),
+    base[2], base[3],
+  ];
+  VX_FIG_MATS = { T, list };
+  return list;
+}
 function vxMesh(T, set, opts = {}) {
   let geo, decalGeo = null;
   if (VOX.smooth) ({ geo, decalGeo } = vxSmoothGeometry(T, set, opts)); else geo = vxGeometry(T, set, opts);
-  const m = new T.Mesh(geo, vxMaterials(T));
+  const m = new T.Mesh(geo, VX_STUDIO ? vxFigMaterials(T) : vxMaterials(T));
   m.castShadow = true; m.receiveShadow = true;
   if (decalGeo && opts.decalMat) { const d = new T.Mesh(decalGeo, opts.decalMat); d.renderOrder = 2; m.add(d); }
   return m;
@@ -1849,7 +1907,13 @@ function vxRoundAll(F, look) {
  * Liefert { root, parts, setAnim(name), update(dt), tris(), dispose() }
  */
 const VX_ANIMS = ['idle', 'wave', 'cheer', 'dance', 'hold', 'present', 'jump', 'clap', 'think', 'spin', 'bow', 'flex', 'sit', 'shy', 'laugh', 'drive', 'run', 'robo', 'hero'];
-function vxFigure(T, look, { lite = false } = {}) {
+function vxFigure(T, look, opts = {}) {
+  // Studio-Look für alles, was zur Figur gehört (auch Gegenstand in der Hand und Haustier); einfache Figuren (lite) bleiben schlicht
+  const was = VX_STUDIO;
+  VX_STUDIO = !opts.lite && VOX.smooth && VOX.studio !== false;
+  try { return vxFigureBuild(T, look, opts); } finally { VX_STUDIO = was; }
+}
+function vxFigureBuild(T, look, { lite = false } = {}) {
   const P = vxBody(look);
   const use = (reg, o, tag, ...args) => { if (o && reg[o.id]) { vxTagAll(P, tag); reg[o.id](...args, o); vxTagAll(P, null); } };
   const rainbow = look.hair?.c === 'rainbow';

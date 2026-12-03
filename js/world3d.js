@@ -449,6 +449,13 @@ async function w3StageStart(page, pre) {
   const plate = new T.Group(); scene.add(plate); st.plate = plate;
   const top = new T.Mesh(new T.CylinderGeometry(R, R + 0.05, 0.16, gar ? 48 : 8), pm); top.position.y = -0.08; top.receiveShadow = true; top.rotation.y = Math.PI / 8; plate.add(top);
   const base = new T.Mesh(new T.CylinderGeometry(R + 0.05, R + 0.17, 0.14, gar ? 48 : 8), new T.MeshStandardMaterial({ color: gar ? 0x1e293b : 0xd9a514, roughness: 0.6 })); base.position.y = -0.23; base.rotation.y = Math.PI / 8; scene.add(base);
+  if (!gar) {   // weicher Schatten unter den Füssen
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128; const g2 = cv.getContext('2d');
+    const gr = g2.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(80,40,0,.55)'); gr.addColorStop(0.6, 'rgba(80,40,0,.18)'); gr.addColorStop(1, 'rgba(80,40,0,0)');
+    g2.fillStyle = gr; g2.fillRect(0, 0, 128, 128);
+    const sh = new T.Mesh(new T.PlaneGeometry(1.35, 1.35), new T.MeshBasicMaterial({ map: new T.CanvasTexture(cv), transparent: true, depthWrite: false }));
+    sh.rotation.x = -Math.PI / 2; sh.position.y = 0.012; sh.renderOrder = 1; plate.add(sh);
+  }
   if (gar) {
     const ring = new T.Mesh(new T.TorusGeometry(R - 0.12, 0.035, 8, 96), new T.MeshStandardMaterial({ color: 0xffc233, emissive: 0xffa000, emissiveIntensity: 0.35 })); ring.rotation.x = Math.PI / 2; ring.position.y = 0.005; plate.add(ring);
     for (let i = 0; i < 12; i++) { const s = new T.Mesh(new T.BoxGeometry(0.34, 0.012, 0.08), new T.MeshStandardMaterial({ color: 0xffc233 })); const a = (i / 12) * Math.PI * 2; s.position.set(Math.cos(a) * (R - 0.38), 0.006, Math.sin(a) * (R - 0.38)); s.rotation.y = -a; plate.add(s); }
@@ -499,17 +506,19 @@ async function w3StageStart(page, pre) {
   if (W3V.status === 'fresh') w3PlayAnim('wave', 3000);
 }
 function w3Lights(T, scene, renderer, gar) {
-  scene.add(new T.HemisphereLight(0xffffff, gar ? 0x334155 : 0x8a6a3a, 1.45));
-  const key = new T.DirectionalLight(0xffffff, 2.4); key.position.set(-2.5, 4.5, 4); key.castShadow = true;
+  // Avatar-Bühne im Studio-Look: warmes Hauptlicht von vorne, kühles Gegenlicht von hinten links, zartes rosa Gegenlicht von rechts
+  scene.add(gar ? new T.HemisphereLight(0xffffff, 0x334155, 1.45) : new T.HemisphereLight(0xffffff, 0xffc46b, 1.2));
+  const key = new T.DirectionalLight(gar ? 0xffffff : 0xfff0d8, gar ? 2.4 : 2.75); key.position.set(-2.5, 4.5, 4); key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024); Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -2, near: 0.5, far: 14 }); key.shadow.bias = -0.0005; key.shadow.normalBias = 0.02;
   const fill = new T.DirectionalLight(0xfff1e0, 0.7); fill.position.set(3, 2, 2);
-  const rim = new T.DirectionalLight(0xffffff, 1.3); rim.position.set(0, 3, -4);
+  const rim = new T.DirectionalLight(gar ? 0xffffff : 0xa8d4ff, gar ? 1.3 : 2.6); if (gar) rim.position.set(0, 3, -4); else rim.position.set(-2.8, 3.2, -4);
   scene.add(key, fill, rim);
+  if (!gar) { const rim2 = new T.DirectionalLight(0xffd0ea, 1.5); rim2.position.set(3.5, 2.5, -3); scene.add(rim2); }
   try {     // Spiegelungen für Metallic, Chrom und Perlmutt
     const env = new T.Scene();
     env.add(new T.Mesh(new T.SphereGeometry(10, 32, 16), new T.MeshBasicMaterial({ color: 0x8a96a8, side: T.BackSide })));
     for (const [x, y, z, c] of [[0, 8, 0, 0xffffff], [6, 3, 4, 0xfff1d0], [-6, 2, -3, 0xbfe0ff], [0, 1, 8, 0xffe9a8]]) { const m = new T.Mesh(new T.PlaneGeometry(7, 3), new T.MeshBasicMaterial({ color: c, side: T.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); env.add(m); }
-    const pm = new T.PMREMGenerator(renderer); scene.environment = pm.fromScene(env, 0.02).texture; scene.environmentIntensity = 0.8; pm.dispose();
+    const pm = new T.PMREMGenerator(renderer); scene.environment = pm.fromScene(env, 0.02).texture; scene.environmentIntensity = gar ? 0.8 : 1.15; pm.dispose();
   } catch { /* ohne Spiegelungen */ }
 }
 /** Figur bzw. Kart neu bauen (nach jeder Änderung, kurz verzögert) */
