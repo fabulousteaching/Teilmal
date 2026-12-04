@@ -33,7 +33,8 @@ function avLockText(l = avLock()) {
     : ` bis ${d.toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'numeric' })}`;
   return `Deine Lehrperson hat deine Münzen${end} gesperrt. Du kannst weiter üben und spielen, bekommst aber keine neuen Münzen.`;
 }
-const AV = { state: null, loading: null, draft: null, cat: 'body', tried: null, busy: false, pts: 0, capWarned: false, lockWarned: false };
+const AV = { state: null, loading: null, draft: null, cat: 'body', tried: null, busy: false, pts: 0, capWarned: false, lockWarned: false,
+  legacy: false, capped: false, flushT: 0, run: { pts: 0, coins: 0, lost: 0 } };
 
 /* ---------------- Katalog ---------------- */
 // price: Münzen (0 = Basic-Set). Die Preise der Datenbank (fab_avatar_items) sind massgebend.
@@ -347,6 +348,7 @@ function avApply(st) {
   AV.at = Date.now();
   if (!avLock()) AV.lockWarned = false;
   avCoinUI();
+  avLockRefresh();
 }
 /** Zustand auffrischen, wenn er älter als ms ist (z. B. damit eine neue Münzensperre der Lehrperson bald ankommt) */
 function avatarFresh(ms = 3 * 60e3) {
@@ -357,30 +359,44 @@ function avatarLoad(force = false) {
   if (!isKid()) return Promise.resolve(null);
   if (AV.state && !force) return Promise.resolve(AV.state);
   if (AV.loading) return AV.loading;
-  AV.loading = avRpc('fab_avatar_get').then((st) => { avApply(st); return AV.state; })
+  AV.loading = avRpc('fab_avatar_get').then((st) => { avApply(st); avatarLockCheck(); return AV.state; })
     .catch(() => null).finally(() => { AV.loading = null; avFlushPoints(); });
   return AV.loading;
 }
 const avMine = () => (isKid() && AV.state ? AV.state.avatar : null);
 
 /* ---------------- Münzen verdienen ----------------
-   Punkte beim Üben → alle 10 Punkte eine Münze (Lehrperson kann 5–20 einstellen; pro Tag höchstens 40, prüft die Datenbank).
+   Punkte beim Üben → alle 10 Punkte eine Münze (Lehrperson kann 3–30 einstellen; pro Tag und Tool höchstens 40, prüft die Datenbank).
    Vokaboom: richtige Antwort 1 Punkt (Lernkarten geben keine Punkte), ein Wort, das vorher schon mal falsch war, +½,
-   Test ab 80 % +3, alles richtig +5, ein fertig gespieltes Spiel +1. Teilmal: jede verdiente Münze zählt hier auch. */
+   erst beim 2. oder 3. Versuch richtig ½, Test ab 80 % +3, alles richtig +5, ein fertig gespieltes Spiel +1.
+   Teilmal: jede verdiente Münze zählt hier auch.
+   Die Punkte liegen im Konto des Kindes (fab_points_add) – so gehen sie beim Wechsel des Geräts nicht verloren.
+   Auf dem Gerät steht nur, was noch nicht übertragen ist (wenige Sekunden, oder länger, wenn das Netz weg ist).
+   Ältere Datenbank ohne fab_points_add: wie früher (Punkte auf dem Gerät, Münzen über fab_coins_earn). */
 const AV_PTS_KEY = () => `fab.avpts.${kid.username || ''}`;
-function avPtsGet() { try { return parseFloat(localStorage.getItem(AV_PTS_KEY())) || 0; } catch { return 0; } }
-function avPtsSet(v) { try { localStorage.setItem(AV_PTS_KEY(), String(Math.round(v * 100) / 100)); } catch { /* */ } }
+/** Punkte auf diesem Gerät, die noch nicht im Konto sind */
+function avPendGet() { try { return parseFloat(localStorage.getItem(AV_PTS_KEY())) || 0; } catch { return 0; } }
+function avPendSet(v) { try { localStorage.setItem(AV_PTS_KEY(), String(Math.round(v * 100) / 100)); } catch { /* */ } }
+/** Punkte auf dem Weg zur nächsten Münze: Konto + noch nicht übertragene */
+function avPtsGet() { return (!AV.legacy && typeof AV.state?.pts === 'number' ? AV.state.pts : 0) + avPendGet(); }
+const avPtsTxt = (x) => String(Math.round(x * 10) / 10).replace('.', ',');
+/** Beginn einer Übung: ab jetzt zählen (für die Zeile am Schluss „+8 Punkte – noch 2 bis zur nächsten Münze“) */
+function avatarRunStart() { AV.run = { pts: 0, coins: 0, lost: 0 }; AV.lockWarned = false; }
 function avatarEarnPoints(pts, from = null, kind = '') {
   if (!isKid() || !pts) return;
   const c = avCfg();
   if (!c.on || !c.coins || (kind === 'game' && !c.games)) return;
-  if (avLock()) {   // Münzensperre: Punkte verfallen, einmal Bescheid geben
+  if (avLock()) {   // Münzensperre: Punkte verfallen; in jeder Übung einmal Bescheid geben
+    AV.run.lost += pts;
     if (!AV.lockWarned && !AV.quiet) { AV.lockWarned = true; avToast(`🔒 ${avLockText()}`); }
+    avRunUI();
     return;
   }
-  avPtsSet(avPtsGet() + pts);
+  avPendSet(avPendGet() + pts);
+  AV.run.pts += pts;
   avCoinUI();
-  if (avPtsGet() >= avPPC()) avFlushPoints(from);
+  if (avPtsGet() >= avPPC()) avFlushPoints(from);                                 // reicht für eine Münze: sofort
+  else if (!AV.legacy) { clearTimeout(AV.flushT); AV.flushT = setTimeout(() => avFlushPoints(), 2500); } // sonst kurz sammeln, dann ins Konto
 }
 /** Münzen direkt gutschreiben (Teilmal: das Tool zeigt seine eigene Münz-Meldung, darum hier still) */
 function avatarEarnCoins(n, from = null, quiet = true) {
@@ -388,30 +404,130 @@ function avatarEarnCoins(n, from = null, quiet = true) {
   AV.quiet = quiet;
   avatarEarnPoints(n * avPPC(), from);
 }
+/** Antwort der Datenbank nach dem Gutschreiben: Zustand übernehmen, Münzen zeigen, Sperre oder Tageslimit melden */
+function avEarned(st, from, capped) {
+  const keepAvatar = AV.state?.avatar;
+  avApply(st);
+  if (keepAvatar && AV.state.fresh) AV.state.avatar = keepAvatar;
+  if (st.granted > 0) AV.run.coins += st.granted;
+  AV.capped = !!capped;
+  if (st.granted > 0 && AV.quiet) { const p = document.querySelector('.av-coin-pill'); p?.classList.remove('bump'); void p?.offsetWidth; p?.classList.add('bump'); }
+  else if (st.granted > 0) { try { avCoinFx(st.granted, from); } catch (e) { console.warn('Münzen-Animation', e); } }
+  else if (st.locked) { avPendSet(0); avCoinUI(); if (!AV.lockWarned && !AV.quiet) { AV.lockWarned = true; avToast(`🔒 ${avLockText()}`); } }
+  if (capped && !AV.capWarned) { AV.capWarned = true; avToast(`Für heute hast du hier alle Münzen gesammelt (${st.dayMax ?? 40}). Morgen gibt es neue!`); }
+  avRunUI();
+}
+const avNoFn = (e) => /PGRST202|could not find the function|schema cache/i.test(`${e?.code || ''} ${e?.message || ''}`);
 let avFlushing = false;
 async function avFlushPoints(from = null) {
+  clearTimeout(AV.flushT);
   if (avFlushing || !isKid()) return;
-  const n = Math.min(5, Math.floor(avPtsGet() / avPPC()));
+  if (AV.legacy) { avFlushLegacy(from); return; }
+  const d = Math.min(60, avPendGet());
+  if (d <= 0) return;
+  avFlushing = true;
+  let again = false;
+  try {
+    const st = await avRpc('fab_points_add', { p_pts: d });
+    avPendSet(Math.max(0, avPendGet() - d));
+    avEarned(st, from, !!st.capped);
+    again = avPendGet() > 0;
+  } catch (e) {
+    if (avNoFn(e)) { AV.legacy = true; again = true; avCoinUI(); }   // ältere Datenbank: wie früher
+    else console.warn('Punkte gutschreiben', e);                      // offline: bleibt gespeichert und wird später übertragen
+  } finally {
+    avFlushing = false;
+    if (again) setTimeout(() => avFlushPoints(from), 400);
+  }
+}
+/** Ältere Datenbank: Punkte bleiben auf dem Gerät, ganze Münzen werden gutgeschrieben */
+async function avFlushLegacy(from = null) {
+  if (avFlushing || !isKid()) return;
+  const n = Math.min(5, Math.floor(avPendGet() / avPPC()));
   if (n < 1) return;
   avFlushing = true;
   let again = false;
   try {
     const st = await avRpc('fab_coins_earn', { p_n: n });
-    avPtsSet(Math.max(0, avPtsGet() - n * avPPC()));
-    const keepAvatar = AV.state?.avatar;
-    avApply(st);
-    if (keepAvatar && AV.state.fresh) AV.state.avatar = keepAvatar;
+    avPendSet(Math.max(0, avPendGet() - n * avPPC()));
+    avEarned(st, from, !(st.granted > 0) && !st.locked);
     again = st.granted > 0;
-    if (st.granted > 0 && AV.quiet) { const p = document.querySelector('.av-coin-pill'); p?.classList.remove('bump'); void p?.offsetWidth; p?.classList.add('bump'); }
-    else if (st.granted > 0) { try { avCoinFx(st.granted, from); } catch (e) { console.warn('Münzen-Animation', e); } }
-    else if (st.locked) { avPtsSet(0); avCoinUI(); if (!AV.lockWarned && !AV.quiet) { AV.lockWarned = true; avToast(`🔒 ${avLockText()}`); } }
-    else if (!AV.capWarned) { AV.capWarned = true; avToast(`Für heute hast du alle Münzen gesammelt (${st.dayMax ?? 40}). Morgen gibt es neue!`); }
   } catch (e) {
     console.warn('Münzen gutschreiben', e); // offline: Punkte bleiben gespeichert und werden später eingelöst
   } finally {
     avFlushing = false;
-    if (again && avPtsGet() >= avPPC()) setTimeout(() => avFlushPoints(from), 400);
+    if (again && avPendGet() >= avPPC()) setTimeout(() => avFlushLegacy(from), 400);
   }
+}
+// Seite wird verlassen oder verdeckt: was noch auf dem Gerät liegt, gleich ins Konto schicken
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.hidden && isKid() && !AV.legacy && avPendGet() > 0) avFlushPoints(); });
+
+/* ---------------- Zeile am Schluss einer Übung ----------------
+   „+8 Punkte – noch 2 bis zur nächsten Münze“. Das Tool setzt avatarRunHTML() in seine Schlussseite;
+   kommt eine Münze erst einen Augenblick später an, wird die Zeile nachgeführt. */
+function avRunText() {
+  if (!isKid()) return '';
+  const c = avCfg();
+  if (!c.on || !c.coins) return '';
+  if (avLock()) return `🔒 ${avEsc(avLockText())}`;
+  const r = AV.run;
+  if (!(r.pts > 0)) return '';
+  const got = `+${avPtsTxt(r.pts)} ${r.pts === 1 ? 'Punkt' : 'Punkte'}`;
+  if (AV.capped) return `${AV_COIN_SVG}<span><b>${got}</b> – für heute hast du hier alle Münzen gesammelt. Morgen gibt es neue!</span>`;
+  const ppc = avPPC(), left = Math.max(0.5, Math.ceil((ppc - (avPtsGet() % ppc)) * 10) / 10);
+  const coin = r.coins > 0 ? ` – <b>${r.coins} neue ${r.coins === 1 ? 'Münze' : 'Münzen'}!</b> Noch ${avPtsTxt(left)} bis zur nächsten.` : ` – noch ${avPtsTxt(left)} bis zur nächsten Münze.`;
+  return `${AV_COIN_SVG}<span><b>${got}</b>${coin}</span>`;
+}
+function avatarRunHTML() {
+  const t = avRunText();
+  return `<p class="av-run${avLock() ? ' locked' : ''}" data-av-run ${t ? '' : 'hidden'}>${t}</p>`;
+}
+function avRunUI() {
+  const els = avAll('[data-av-run]');
+  if (!els.length) return;
+  const t = avRunText();
+  els.forEach((el) => { el.innerHTML = t; el.hidden = !t; el.classList.toggle('locked', !!avLock()); });
+}
+
+/* ---------------- Münzensperre: das Kind soll es merken ----------------
+   1. Fenster beim Anmelden bzw. sobald die Sperre da ist (einmal pro Sperre und Gerät, mit „Verstanden“)
+   2. Hinweis auf der Startseite, solange die Sperre gilt (avatarLockNoteHTML)
+   3. Schloss an der Münzen-Anzeige oben, Meldung in jeder Übung und Zeile am Schluss der Übung */
+const AV_LOCK_SEEN = () => `fab.lockseen.${kid.username || ''}`;
+function avatarLockNoteHTML() {
+  if (typeof isKid !== 'function' || !isKid() || !avatarOn()) return '<div data-av-locknote hidden></div>';
+  const l = avLock();
+  return `<div data-av-locknote ${l ? '' : 'hidden'}>${l ? `<p class="av-lock-note big">🔒 ${avEsc(avLockText(l))}</p>` : ''}</div>`;
+}
+/** Hinweis auf der Startseite nachführen, wenn sich die Sperre ändert */
+function avLockRefresh() {
+  const l = isKid() && avatarOn() ? avLock() : null;
+  avAll('[data-av-locknote]').forEach((el) => { el.innerHTML = l ? `<p class="av-lock-note big">🔒 ${avEsc(avLockText(l))}</p>` : ''; el.hidden = !l; });
+  avRunUI();
+}
+/** Neue Sperre? Dann einmal gross Bescheid geben. */
+function avatarLockCheck() {
+  if (!isKid() || !avatarOn()) return;
+  const l = avLock();
+  if (!l) return;
+  const id = String(l.at || l.until || 'x');
+  let seen = '';
+  try { seen = localStorage.getItem(AV_LOCK_SEEN()) || ''; } catch { /* */ }
+  if (seen === id || document.querySelector('.av-modal')) return;
+  try { localStorage.setItem(AV_LOCK_SEEN(), id); } catch { /* */ }
+  const el = document.createElement('div');
+  el.innerHTML = `<div class="av-modal av-lock-modal" role="dialog" aria-modal="true" aria-label="Münzen gesperrt"><div class="av-modal-card">
+    <div class="av-lock-hero" aria-hidden="true">🔒</div>
+    <h2>Deine Münzen sind gesperrt</h2>
+    <p>${avEsc(avLockText(l))}</p>
+    <button type="button" class="btn primary" data-av-lock-ok>Verstanden</button>
+  </div></div>`;
+  const m = el.firstElementChild;
+  document.body.appendChild(m);
+  const close = () => m.remove();
+  m.querySelector('[data-av-lock-ok]').addEventListener('click', close);
+  m.addEventListener('click', (e) => { if (e.target === m) close(); });
+  m.querySelector('[data-av-lock-ok]').focus();
 }
 
 /* ---------------- Anzeige: Münzen ---------------- */
@@ -429,6 +545,7 @@ function avCoinUI() {
   avAll('.av-coin-n').forEach((el) => { if (AV.state) el.textContent = AV.state.coins; });
   const w = Math.min(100, (avPtsGet() / avPPC()) * 100);
   avAll('.av-coin-prog > i').forEach((el) => { el.style.width = `${w}%`; });
+  avRunUI();
 }
 function avCoinFx(n, from) {
   if (typeof tone === 'function') tone([1318, 1760, 2093], 0.09, 'triangle', 0.12);
@@ -543,11 +660,11 @@ function avCoinsInfo() {
     ${avLock() ? `<p class="av-lock-note">🔒 ${avEsc(avLockText())}</p>` : ''}
     <div class="av-next"><span>Nächste Münze</span><i class="av-coin-prog big"><i style="width:${Math.min(100, (avPtsGet() / avPPC()) * 100)}%"></i></i><small>noch ${String(left).replace('.', ',')} Punkte</small></div>
     <ul class="av-rules">
-      ${AV_APP === 'vokaboom' ? `<li><b>Richtige Antwort = 1 Punkt</b> (beim Schreiben, Aussprechen, Hören & Schreiben, im Test und beim Wiederholen; Lernkarten geben keine Punkte).</li>
+      ${AV_APP === 'vokaboom' ? `<li><b>Richtige Antwort = 1 Punkt</b> (beim Schreiben, Aussprechen, Hören & Schreiben, im Test und beim Wiederholen; Lernkarten geben keine Punkte). Erst beim 2. oder 3. Versuch richtig: ½ Punkt.</li>
       <li><b>Dranbleiben lohnt sich:</b> Ein Wort, das du vorher schon mal falsch hattest, gibt ½ Punkt extra.</li>
       <li><b>Test ab 80 %:</b> 3 Punkte Bonus, alles richtig: 5 Punkte.</li>
       ${cfg.games ? '<li><b>Spiel fertig gespielt:</b> 1 Punkt.</li>' : ''}` : '<li><b>Jede Münze aus den Übungen</b> zählt auch für deinen Avatar.</li>'}
-      ${cfg.coins ? `<li>${AV_APP === 'vokaboom' ? `<b>${avPPC()} Punkte = 1 Münze.</b> ` : ''}Pro Tag kannst du bis zu ${st.dayMax} Münzen sammeln (heute: ${st.today}).</li>` : '<li><b>Münzen sammeln ist gerade ausgeschaltet.</b> Deine Lehrperson kann dir aber Bonus-Münzen schenken.</li>'}
+      ${cfg.coins ? `<li>${AV_APP === 'vokaboom' ? `<b>${avPPC()} Punkte = 1 Münze.</b> ` : ''}Pro Tag kannst du ${AV_APP === 'vokaboom' ? 'in Vokaboom' : 'in Teilmal'} bis zu ${st.dayMax} Münzen sammeln (heute: ${st.today}).</li>` : '<li><b>Münzen sammeln ist gerade ausgeschaltet.</b> Deine Lehrperson kann dir aber Bonus-Münzen schenken.</li>'}
       <li><b>Münzen gelten in Vokaboom und Teilmal</b> – wenn du in beiden mit demselben Kärtchen angemeldet bist.</li>
     </ul>
     <p class="muted small">Bisher verdient: ${st.earned} · ausgegeben: ${st.spent}</p>

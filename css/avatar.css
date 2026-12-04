@@ -118,3 +118,16 @@
 .av-mini { display: inline-grid; place-items: center; width: 1.9em; height: 1.9em; border-radius: 50%; overflow: hidden; background: var(--brand-wash, #EEF0FF); vertical-align: middle; flex: none; }
 .av-mini .av-svg { width: 100%; height: 100%; }
 @media (prefers-reduced-motion: reduce) { .av-svg .av-body, .av-svg .av-pet, .av-svg .av-blink, .av-coins-hero .av-coin { animation: none !important; } }
+
+/* Zeile am Schluss einer Übung: „+8 Punkte – noch 2 bis zur nächsten Münze“ */
+.av-run { display: inline-flex; align-items: center; gap: .5rem; margin: .6rem auto 0; padding: .45rem .9rem; border-radius: 99px; background: #FFF7DC; color: #6B4A00; font-size: .98rem; line-height: 1.3; text-align: left; }
+.av-run[hidden] { display: none; }
+.av-run .av-coin { width: 22px; height: 22px; flex: none; }
+.av-run.locked { border-radius: 14px; background: #FFF4E0; color: #7A4A00; }
+/* Münzensperre: Hinweis auf der Startseite und Fenster beim Anmelden */
+.av-lock-note.big { margin: .2rem 0 1rem; padding: .75rem 1rem; border: 1px solid #F3D9A6; font-size: 1rem; font-weight: 600; }
+[data-av-locknote][hidden] { display: none; }
+.av-lock-modal .av-modal-card { text-align: center; padding: 1.6rem 1.5rem 1.4rem; }
+.av-lock-modal h2 { margin: .2rem 0 .5rem; font-size: 1.35rem; }
+.av-lock-modal p { margin: 0 0 1.1rem; line-height: 1.45; }
+.av-lock-hero { font-size: 3rem; line-height: 1; }

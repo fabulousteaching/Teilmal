@@ -163,9 +163,10 @@ function menuSectionHTML(sec) {
             <input type="range" id="av-percoin" data-av="perCoin" min="3" max="30" step="1" value="${a.perCoin}">
             <span class="range-ends"><span>schnell, viele Münzen</span><span>sparsam</span></span>
             <small class="muted" id="av-percoin-hint">${menuCoinHint(a.perCoin)}</small></label>
-          <label class="field" for="av-daymax"><span class="label">Höchstens <b id="av-daymax-val">${a.dayMax}</b> Münzen pro Tag</span>
-            <input type="range" id="av-daymax" data-av="dayMax" min="5" max="100" step="5" value="${a.dayMax}">
-            <span class="range-ends"><span>5</span><span>100</span></span></label>
+          <label class="field" for="av-daymax"><span class="label">Höchstens <b id="av-daymax-val">${a.dayMaxT ?? a.dayMax}</b> Münzen pro Tag in Teilmal</span>
+            <input type="range" id="av-daymax" data-av="dayMaxT" min="5" max="100" step="5" value="${a.dayMaxT ?? a.dayMax}">
+            <span class="range-ends"><span>5</span><span>100</span></span>
+            <small class="muted">Vokaboom zählt für sich und hat ein eigenes Tageslimit – einstellbar dort im Menü.</small></label>
           <label class="switch"><input type="checkbox" data-av="games" ${a.games ? 'checked' : ''}><span>Auch Spiele geben Punkte (1 Punkt pro fertigem Spiel)</span></label>
           <h3>Shop</h3>
           <label class="switch"><input type="checkbox" data-av="shop" ${a.shop ? 'checked' : ''}><span>Kinder dürfen mit Münzen besondere Teile kaufen<small>Ausgeschaltet: nur das Basic-Set (gekaufte Teile bleiben).</small></span></label>

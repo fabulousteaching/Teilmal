@@ -36,6 +36,13 @@ alter table public.fab_avatars add column if not exists garage jsonb not null de
   check (jsonb_typeof(garage) = 'object' and octet_length(garage::text) <= 1000);
 -- 2D-Teile, die schon in 3D umgetauscht bzw. zurückbezahlt wurden (nie doppelt)
 alter table public.fab_avatars add column if not exists m2d text[] not null default '{}';
+-- Tageslimit je Tool getrennt: day/day_coins zählen die Münzen von Teilmal, day_v/day_coins_v die von Vokaboom.
+-- Wer in Teilmal sein Tageslimit erreicht hat, kann in Vokaboom trotzdem noch Münzen sammeln (und umgekehrt).
+alter table public.fab_avatars add column if not exists day_v date not null default current_date;
+alter table public.fab_avatars add column if not exists day_coins_v integer not null default 0;
+-- Punkte auf dem Weg zur nächsten Münze liegen im Konto (nicht auf dem Gerät), je Tool: {"vokaboom": 3.5, "teilmal": 0}
+alter table public.fab_avatars add column if not exists pts jsonb not null default '{}'
+  check (jsonb_typeof(pts) = 'object' and octet_length(pts::text) <= 200);
 alter table public.fab_avatars enable row level security;
 revoke all on public.fab_avatars from anon, authenticated;
 
@@ -191,6 +198,7 @@ end $$;
 
 -- Einstellungen der Lehrperson (gelten für alle ihre Klassen, in beiden Tools):
 -- {"on": true, "coins": true, "shop": true, "games": true, "perCoin": 10, "dayMax": 40, "modes": {"write": 1, "cards": 0}}
+-- Tageslimit je Tool: "dayMaxV" (Vokaboom) und "dayMaxT" (Teilmal); fehlt eines, gilt "dayMax" (früher für beide zusammen).
 create table if not exists public.fab_teacher_settings (
   teacher_id uuid primary key default auth.uid() references auth.users (id) on delete cascade,
   avatar jsonb not null default '{}' check (jsonb_typeof(avatar) = 'object' and octet_length(avatar::text) <= 2000),
@@ -242,7 +250,8 @@ begin
     'shop', coalesce((cfg ->> 'shop')::boolean, true),
     'games', coalesce((cfg ->> 'games')::boolean, true),
     'perCoin', least(30, greatest(3, coalesce((cfg ->> 'perCoin')::integer, 10))),
-    'dayMax', least(100, greatest(0, coalesce((cfg ->> 'dayMax')::integer, 40))),
+    'dayMax', least(100, greatest(0, coalesce((cfg ->> (case when p_app = 'vokaboom' then 'dayMaxV' else 'dayMaxT' end))::integer, (cfg ->> 'dayMax')::integer, 40))),
+    'app', case when p_app = 'vokaboom' then 'vokaboom' else 'teilmal' end,
     'modes', case when jsonb_typeof(cfg -> 'modes') = 'object' then cfg -> 'modes' else '{}'::jsonb end, -- Münzen je Übung (Vokaboom)
     'lock', lk);
 end;
@@ -290,6 +299,7 @@ begin
           coins = a.coins + b.coins, earned = a.earned + b.earned, spent = a.spent + b.spent,
           owned = (select coalesce(array_agg(distinct o), '{}') from unnest(a.owned || b.owned) o),
           m2d = (select coalesce(array_agg(distinct o), '{}') from unnest(a.m2d || b.m2d) o),
+          pts = b.pts || a.pts,
           avatar = case when b.updated_at > a.updated_at and b.avatar <> '{}'::jsonb then b.avatar else a.avatar end,
           avatar3d = case when (b.updated_at > a.updated_at or a.avatar3d = '{}'::jsonb) and b.avatar3d <> '{}'::jsonb then b.avatar3d else a.avatar3d end,
           garage = case when (b.updated_at > a.updated_at or a.garage = '{}'::jsonb) and b.garage <> '{}'::jsonb then b.garage else a.garage end,
@@ -308,9 +318,13 @@ create or replace function public.fab_avatar_state(k text, cfg jsonb default '{}
 returns jsonb
 language sql stable security definer set search_path = '' as $$
   select coalesce((select jsonb_build_object('avatar', a.avatar, 'avatar3d', a.avatar3d, 'garage', a.garage, 'owned', to_jsonb(a.owned), 'coins', a.coins,
-    'earned', a.earned, 'spent', a.spent, 'today', case when a.day = current_date then a.day_coins else 0 end)
+    'earned', a.earned, 'spent', a.spent,
+    -- heute gesammelt und Punkte zur nächsten Münze: je Tool (cfg.app kommt aus fab_kid_cfg)
+    'today', case when cfg ->> 'app' = 'vokaboom' then (case when a.day_v = current_date then a.day_coins_v else 0 end)
+                  else (case when a.day = current_date then a.day_coins else 0 end) end,
+    'pts', coalesce((a.pts ->> coalesce(cfg ->> 'app', 'teilmal'))::numeric, 0))
     from public.fab_avatars a where a.kid_key = k),
-    jsonb_build_object('avatar', '{}'::jsonb, 'avatar3d', '{}'::jsonb, 'garage', '{}'::jsonb, 'owned', '[]'::jsonb, 'coins', 0, 'earned', 0, 'spent', 0, 'today', 0))
+    jsonb_build_object('avatar', '{}'::jsonb, 'avatar3d', '{}'::jsonb, 'garage', '{}'::jsonb, 'owned', '[]'::jsonb, 'coins', 0, 'earned', 0, 'spent', 0, 'today', 0, 'pts', 0))
     || jsonb_build_object('cfg', cfg, 'dayMax', coalesce((cfg ->> 'dayMax')::integer, 40));
 $$;
 
@@ -407,12 +421,12 @@ begin
 end;
 $$;
 
--- Kind: verdiente Münzen gutschreiben (höchstens 5 pro Aufruf, pro Tag so viele, wie die Lehrperson erlaubt – Standard 40;
--- bei einer Münzensperre der Lehrperson keine)
+-- Kind: verdiente Münzen gutschreiben (höchstens 5 pro Aufruf, pro Tag und Tool so viele, wie die Lehrperson erlaubt – Standard 40;
+-- bei einer Münzensperre der Lehrperson keine). Ältere Version der App; die neue nutzt fab_points_add.
 create or replace function public.fab_coins_earn(p_app text, p_token uuid, p_n integer)
 returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare k text; a public.fab_avatars; n integer; today integer; cfg jsonb; dmax integer;
+declare k text; a public.fab_avatars; n integer; today integer; cfg jsonb; dmax integer; vb boolean := p_app = 'vokaboom';
 begin
   k := public.fab_kid_key(p_app, p_token);
   if k is null then raise exception 'session_invalid' using errcode = 'P0001'; end if;
@@ -421,10 +435,50 @@ begin
   if jsonb_typeof(cfg -> 'lock') = 'object' then dmax := 0; end if;   -- Münzensperre der Lehrperson
   insert into public.fab_avatars (kid_key) values (k) on conflict do nothing;
   select * into a from public.fab_avatars where kid_key = k for update;
-  today := case when a.day = current_date then a.day_coins else 0 end;
+  today := case when vb then (case when a.day_v = current_date then a.day_coins_v else 0 end)
+                else (case when a.day = current_date then a.day_coins else 0 end) end;
   n := greatest(0, least(coalesce(p_n, 0), 5, dmax - today));
-  update public.fab_avatars set coins = coins + n, earned = earned + n, day = current_date, day_coins = today + n, updated_at = now() where kid_key = k;
+  update public.fab_avatars set coins = coins + n, earned = earned + n,
+    day = case when vb then day else current_date end, day_coins = case when vb then day_coins else today + n end,
+    day_v = case when vb then current_date else day_v end, day_coins_v = case when vb then today + n else day_coins_v end,
+    updated_at = now() where kid_key = k;
   return public.fab_avatar_state(k, cfg) || jsonb_build_object('granted', n, 'locked', jsonb_typeof(cfg -> 'lock') = 'object');
+end;
+$$;
+
+-- Kind: Punkte fürs Üben gutschreiben. Die Punkte liegen im Konto (nicht auf dem Gerät), je Tool einzeln.
+-- Aus je „perCoin“ Punkten wird eine Münze – pro Tag und Tool höchstens so viele, wie die Lehrperson erlaubt
+-- (was darüber hinausgeht, verfällt). Bei einer Münzensperre oder ausgeschalteten Münzen verfallen die Punkte.
+-- Höchstens 60 Punkte pro Aufruf. Antwort: Zustand + granted (neue Münzen), locked, capped (Tageslimit erreicht).
+create or replace function public.fab_points_add(p_app text, p_token uuid, p_pts numeric)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  k text; a public.fab_avatars; cfg jsonb; app text; vb boolean; locked boolean;
+  ppc integer; dmax integer; today integer; cur numeric; want integer; n integer;
+begin
+  k := public.fab_kid_key(p_app, p_token);
+  if k is null then raise exception 'session_invalid' using errcode = 'P0001'; end if;
+  cfg := public.fab_kid_cfg(p_app, p_token);
+  app := cfg ->> 'app'; vb := app = 'vokaboom';
+  locked := jsonb_typeof(cfg -> 'lock') = 'object';
+  insert into public.fab_avatars (kid_key) values (k) on conflict do nothing;
+  select * into a from public.fab_avatars where kid_key = k for update;
+  if locked or not (cfg ->> 'coins')::boolean then
+    return public.fab_avatar_state(k, cfg) || jsonb_build_object('granted', 0, 'locked', locked, 'capped', false);
+  end if;
+  ppc := (cfg ->> 'perCoin')::integer; dmax := (cfg ->> 'dayMax')::integer;
+  cur := coalesce((a.pts ->> app)::numeric, 0) + least(60, greatest(0, coalesce(p_pts, 0)));
+  want := floor(cur / ppc)::integer;
+  today := case when vb then (case when a.day_v = current_date then a.day_coins_v else 0 end)
+                else (case when a.day = current_date then a.day_coins else 0 end) end;
+  n := greatest(0, least(want, dmax - today));
+  cur := round(cur - want * ppc, 2);
+  update public.fab_avatars set coins = coins + n, earned = earned + n, pts = pts || jsonb_build_object(app, cur),
+    day = case when vb then day else current_date end, day_coins = case when vb then day_coins else today + n end,
+    day_v = case when vb then current_date else day_v end, day_coins_v = case when vb then today + n else day_coins_v end,
+    updated_at = now() where kid_key = k;
+  return public.fab_avatar_state(k, cfg) || jsonb_build_object('granted', n, 'locked', false, 'capped', want > n);
 end;
 $$;
 
@@ -580,7 +634,7 @@ revoke all on function public.fab_teacher_coin_lock(uuid, boolean, timestamptz, 
 grant execute on function public.fab_teacher_bonus(uuid, integer), public.fab_teacher_coin_lock(uuid, boolean, timestamptz, text),
   public.fab_teacher_coin_locks(uuid[]) to authenticated;
 grant execute on function public.fab_avatar_get(text, uuid), public.fab_avatar_save(text, uuid, jsonb),
-  public.fab_avatar_buy(text, uuid, text), public.fab_coins_earn(text, uuid, integer),
+  public.fab_avatar_buy(text, uuid, text), public.fab_coins_earn(text, uuid, integer), public.fab_points_add(text, uuid, numeric),
   public.fab_avatar3d_save(text, uuid, jsonb), public.fab_garage_save(text, uuid, jsonb),
   public.fab_coins_spend(text, uuid, integer, text, uuid) to anon, authenticated;
 grant execute on function public.fab_class_avatars(uuid) to authenticated;
