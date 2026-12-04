@@ -7,6 +7,8 @@
  *  - Preise und Freischaltung prüft die Datenbank (fab_avatar_items); Kaufen ist dort atomar und doppelt kaufen kostet nichts.
  *  - Gekauftes bleibt für immer. Kein echtes Geld, keine Zufallskisten.
  *  - Saison-Teile (Advent): nur in der Saison im Shop und am Avatar/Kart sichtbar; gekaufte kommen im nächsten Jahr wieder.
+ *    Sie sind in der Saison automatisch da – ohne Freischalten durch die Lehrperson und ohne Datenbank-Update
+ *    (kennt die Datenbank sie noch nicht, kauft das Kind sie trotzdem mit seinen Münzen: siehe w3BuySeason).
  *  - Avatar (avatar3d) und Kart (garage) werden pro Konto gespeichert; die Datenbank lässt nur gekaufte Teile zu.
  * Ohne Anmeldung (oder als Lehrperson) ist alles eine Vorschau, die nur auf diesem Gerät gespeichert wird.
  *
@@ -254,7 +256,7 @@ function w3PaidIn(pre, c) {
 }
 
 /* ---------------- Konto ---------------- */
-const W3 = { mode: 'guest', a3: null, car: null, savedA3: null, savedCar: null, sqlOld: false, busy: false, saveT: 0, saving: false, status: '' };
+const W3 = { mode: 'guest', a3: null, car: null, savedA3: null, savedCar: null, sqlOld: false, busy: false, saveT: 0, saving: false, status: '', xo: null };
 const w3Kid = () => typeof isKid === 'function' && isKid() && typeof avatarOn === 'function' && avatarOn() && typeof AV === 'object';
 const w3Teacher = () => typeof cloud === 'object' && !!cloud.uid && !(typeof isKid === 'function' && isKid());
 /** kid: echtes Konto · teacher: alles frei zur Vorschau · guest: nur Gratis-Teile, Kaufen nach dem Anmelden
@@ -270,8 +272,52 @@ function w3Owns(it) {
   if (!it || !it.price) return true;
   const m = w3Mode();
   if (m === 'teacher') return true;
-  if (m === 'kid') return !!AV.state?.owned?.includes(it.id);
+  if (m === 'kid') return !!AV.state?.owned?.includes(it.id) || (!!it.season && w3XOwn().has(it.id));
   return false;
+}
+
+/* ---------------- Saison-Teile ohne Datenbank-Update ----------------
+   Die Advent-Teile sind in der Saison automatisch im Shop – die Lehrperson muss nichts freischalten. Kennt die Datenbank
+   sie noch nicht (avatar.sql noch nicht neu ausgeführt → fab_avatar_buy meldet «no_item»), kauft das Kind sie trotzdem:
+   - Abgebucht wird im gemeinsamen Münzkonto mit fab_coins_spend (höchstens 5 pro Aufruf, also z. B. 5 + 5 + 4). Jeder Teil
+     hat eine feste Auftragsnummer, die auf dem Gerät bleibt, bis der Kauf fertig ist → nie doppelt abgebucht, auch wenn das
+     Netz mittendrin weg ist (nochmals «Kaufen» macht einfach weiter). Grund im Münz-Protokoll: «kauf <Teil>».
+   - Der Besitz steht im gespeicherten 3D-Avatar unter «xown» (gilt auf allen Geräten und in Teilmal und Vokaboom).
+   - Wird avatar.sql später ausgeführt, übernimmt die Datenbank diese Käufe aus dem Münz-Protokoll in den echten Besitz
+     (nur, wenn dort wirklich mindestens der Preis abgebucht wurde). */
+function w3XOwn() {
+  const srv = typeof AV === 'object' ? AV.state?.avatar3d?.xown : null;
+  const who = W3_LOCAL('xown');
+  if (W3.xo && W3.xo.srv === srv && W3.xo.who === who) return W3.xo.set;
+  const set = new Set(typeof srv === 'string' ? srv.split(' ').filter(Boolean) : []);
+  for (const id of w3LocalGet('xown') || []) set.add(id);
+  W3.xo = { srv, who, set };
+  return set;
+}
+/** Für das Speichern des 3D-Avatars: noch nicht in der Datenbank eingetragene Saison-Käufe mitschicken */
+function w3WithXOwn(c) {
+  if (w3Mode() !== 'kid') return c;
+  const owned = AV.state?.owned || [];
+  const ids = [...w3XOwn()].filter((id) => !owned.includes(id));
+  return ids.length ? { ...c, xown: ids.join(' ') } : c;
+}
+async function w3BuySeason(it) {
+  if (!it.season || !w3SeasonOn(it.season)) throw new Error('season_over');
+  const parts = [];
+  for (let n = it.price; n > 0; n -= 5) parts.push(Math.min(5, n));
+  let reqs = w3LocalGet(`xbuy.${it.id}`);
+  if (!Array.isArray(reqs) || reqs.length !== parts.length) { reqs = parts.map(() => w3Uuid()); w3LocalSet(`xbuy.${it.id}`, reqs); }
+  for (let i = 0; i < parts.length; i++) {
+    const st = await w3Rpc('fab_coins_spend', { p_n: parts[i], p_reason: `kauf ${it.id}`, p_request: reqs[i] });
+    w3Apply(st);
+  }
+  const mine = w3LocalGet('xown') || [];
+  if (!mine.includes(it.id)) mine.push(it.id);
+  w3LocalSet('xown', mine);
+  try { localStorage.removeItem(W3_LOCAL(`xbuy.${it.id}`)); } catch { /* */ }
+  W3.xo = null;
+  // im Konto festhalten (mit dem gespeicherten Avatar); klappt das gerade nicht, nimmt es das nächste Speichern mit
+  try { await w3Save('a3', w3Saved('a3')); } catch (e) { console.warn('Saison-Kauf speichern', e); }
 }
 const w3Locked = (it) => !!(it?.unlock && w3Mode() === 'kid' && w3Earned() < it.unlock.earned && !w3Owns(it));
 const w3ShopOpen = () => w3Mode() !== 'kid' || (typeof avCfg === 'function' ? avCfg().shop !== false : true);
@@ -316,7 +362,7 @@ async function w3Save(pre, cfg) {
   w3LocalSet(pre, c);
   if (w3Mode() !== 'kid' || W3.sqlOld) return { local: true };
   try {
-    const st = await w3Rpc(pre === 'a3' ? 'fab_avatar3d_save' : 'fab_garage_save', pre === 'a3' ? { p_look: c } : { p_car: c });
+    const st = await w3Rpc(pre === 'a3' ? 'fab_avatar3d_save' : 'fab_garage_save', pre === 'a3' ? { p_look: w3WithXOwn(c) } : { p_car: c });
     w3Apply(st);
     return { ok: true };
   } catch (e) {
@@ -342,9 +388,15 @@ async function w3Buy(it) {
   if (W3.busy) return false;
   W3.busy = true;
   try {
-    const st = await w3Rpc('fab_avatar_buy', { p_item: it.id });
-    w3Apply(st);
-    if (!AV.state?.owned?.includes(it.id)) throw new Error('not_saved');
+    let st = null;
+    try { st = await w3Rpc('fab_avatar_buy', { p_item: it.id }); } catch (e) {
+      // Saison-Teil, das die Datenbank noch nicht kennt: trotzdem mit den Münzen kaufen (ohne Lehrperson, siehe w3BuySeason)
+      if (!(it.season && /no_item/.test(`${e?.message || ''}`))) throw e;
+    }
+    if (st) {
+      w3Apply(st);
+      if (!AV.state?.owned?.includes(it.id)) throw new Error('not_saved');
+    } else await w3BuySeason(it);
     if (typeof tone === 'function') tone([784, 1046, 1318], 0.1, 'triangle', 0.1);
     toast(`«${it.name}» gehört jetzt dir! 🎉`, 'good');
     return true;

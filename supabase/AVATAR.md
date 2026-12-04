@@ -81,6 +81,19 @@ fürs Turbo-Rennen (sie erscheint nur, wo das Rennen geladen ist).
 
 **Dafür `supabase/avatar.sql` nochmals ganz ausführen** (ergänzt `m2d` und `fab_migrate_2d`; bestehende Daten bleiben).
 
+## Advent-Teile (automatisch, ohne Lehrperson)
+
+Vom **27. November bis 26. Dezember** sind jedes Jahr 37 Weihnachts-Teile (25 Avatar, 12 Kart) im Shop – automatisch, ohne Einstellung
+und ohne Freischalten durch die Lehrperson. Gekauft wird mit Münzen (8–15). Ausserhalb der Saison sind sie ausgeblendet; Gekauftes bleibt
+im Besitz und kommt im nächsten Advent wieder.
+
+- **Mit aktueller Datenbank** (`avatar.sql` ausgeführt): Kauf wie immer über `fab_avatar_buy`; `fab_season_on` lässt ihn nur in der Saison zu.
+- **Ohne Update** (Datenbank kennt die Teile noch nicht, `fab_avatar_buy` meldet `no_item`): Die App bucht den Preis mit `fab_coins_spend`
+  ab (höchstens 5 pro Aufruf, je mit fester Auftragsnummer – also nie doppelt, auch wenn das Netz mittendrin weg ist; Grund im Protokoll
+  «kauf <Teil>») und speichert den Besitz im 3D-Avatar des Kindes (Feld `xown`, gilt auf allen Geräten und in beiden Tools).
+- **Später ausgeführt:** `fab_season_claim` übernimmt solche Käufe aus dem Münz-Protokoll in `owned` – beim Ausführen der Datei, beim
+  Laden (`fab_avatar_get`) und vor dem Speichern. Übernommen wird nur, wenn mindestens der Preis abgebucht wurde.
+
 ## Stufen im Shop
 
 Jedes Teil hat eine Stufe nach seinem Preis: **Normal** (bis 10 Münzen, grau), **Gold** (bis 20, golden), **Episch** (bis 35, lila) und **Legendär** (darüber, Regenbogen-Rahmen). Manche legendären Teile gibt es erst ab einer Anzahl insgesamt gesammelter Münzen (z. B. Phönixflügel ab 120, Einhorn ab 150, Münzregen ab 150). Die Preise stehen in `fab_avatar_items` – nach einer Erweiterung `avatar.sql` nochmals ausführen, sonst lehnt die Datenbank Käufe neuer Teile ab.

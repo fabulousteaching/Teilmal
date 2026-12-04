@@ -137,6 +137,9 @@ revoke all on public.fab_coin_log from anon, authenticated;
 -- =============================================================================================
 -- Saison-Teile: nur in der Saison kaufbar (Advent: 27. November bis 26. Dezember, jedes Jahr).
 -- Gekauftes bleibt im Besitz; ausserhalb der Saison blendet die App die Teile aus und zeigt die Grundausstattung.
+-- Die Lehrperson muss nichts freischalten: In der Saison sind die Teile automatisch im Shop. Kennt die Datenbank sie noch nicht
+-- (diese Datei noch nicht neu ausgeführt), bucht die App den Preis mit fab_coins_spend ab (Grund «kauf <Teil>»);
+-- fab_season_claim übernimmt solche Käufe dann aus dem Münz-Protokoll in den Besitz.
 -- =============================================================================================
 alter table public.fab_avatar_items add column if not exists season text;
 create or replace function public.fab_season_on(p_season text, p_day date default current_date)
@@ -159,6 +162,32 @@ insert into public.fab_avatar_items (id, price, min_earned, season) values
   ('car:flames:xmas', 10, 0, 'xmas'), ('car:glow:xmas', 10, 0, 'xmas'), ('car:topper:xtree', 10, 0, 'xmas'), ('car:topper:xstar', 10, 0, 'xmas'),
   ('car:topper:xsanta', 10, 0, 'xmas')
 on conflict (id) do update set price = excluded.price, min_earned = excluded.min_earned, season = excluded.season;
+
+-- Saison-Käufe ohne Katalog übernehmen: Teile, für die im Münz-Protokoll mindestens der Preis abgebucht wurde
+-- (fab_coins_spend mit Grund «kauf <Teil>»), gehören dem Kind. Läuft beim Laden und vor dem Speichern; doppelt schadet nicht.
+create or replace function public.fab_season_claim(k text)
+returns void
+language plpgsql security definer set search_path = '' as $$
+declare add text[];
+begin
+  select coalesce(array_agg(p.item), '{}') into add
+  from (select substr(l.reason, 6) as item, sum(-l.delta) as paid
+        from public.fab_coin_log l
+        where l.kid_key = k and l.request is not null and l.delta < 0 and l.reason like 'kauf %'
+        group by 1) p
+  join public.fab_avatar_items i on i.id = p.item and i.season is not null and p.paid >= i.price
+  where not exists (select 1 from public.fab_avatars a where a.kid_key = k and p.item = any (a.owned));
+  if cardinality(add) = 0 then return; end if;
+  update public.fab_avatars set owned = owned || add, updated_at = now() where kid_key = k;
+end;
+$$;
+revoke execute on function public.fab_season_claim(text) from public, anon, authenticated;
+-- alle bisherigen Käufe gleich jetzt übernehmen
+do $$ declare r record; begin
+  for r in select distinct l.kid_key from public.fab_coin_log l where l.request is not null and l.reason like 'kauf %' loop
+    perform public.fab_season_claim(r.kid_key);
+  end loop;
+end $$;
 
 -- Einstellungen der Lehrperson (gelten für alle ihre Klassen, in beiden Tools):
 -- {"on": true, "coins": true, "shop": true, "games": true, "perCoin": 10, "dayMax": 40, "modes": {"write": 1, "cards": 0}}
@@ -331,6 +360,7 @@ begin
   k := public.fab_kid_key(p_app, p_token);
   if k is null then raise exception 'session_invalid' using errcode = 'P0001'; end if;
   perform public.fab_migrate_2d(k);
+  perform public.fab_season_claim(k);
   return public.fab_avatar_state(k, public.fab_kid_cfg(p_app, p_token));
 end;
 $$;
@@ -408,6 +438,7 @@ begin
   if k is null then raise exception 'session_invalid' using errcode = 'P0001'; end if;
   if jsonb_typeof(p_look) <> 'object' or octet_length(p_look::text) > 3000 then raise exception 'bad_avatar' using errcode = '22023'; end if;
   insert into public.fab_avatars (kid_key) values (k) on conflict do nothing;
+  perform public.fab_season_claim(k);
   select owned into own from public.fab_avatars where kid_key = k for update;
   select i.id into bad from jsonb_each_text(p_look) v join public.fab_avatar_items i on i.id = 'a3:' || v.key || ':' || v.value
     where not (i.id = any (own)) limit 1;
@@ -427,6 +458,7 @@ begin
   if k is null then raise exception 'session_invalid' using errcode = 'P0001'; end if;
   if jsonb_typeof(p_car) <> 'object' or octet_length(p_car::text) > 1000 then raise exception 'bad_car' using errcode = '22023'; end if;
   insert into public.fab_avatars (kid_key) values (k) on conflict do nothing;
+  perform public.fab_season_claim(k);
   select owned into own from public.fab_avatars where kid_key = k for update;
   select i.id into bad from jsonb_each_text(p_car) v join public.fab_avatar_items i on i.id = 'car:' || v.key || ':' || v.value
     where not (i.id = any (own)) limit 1;
