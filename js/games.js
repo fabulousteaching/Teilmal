@@ -310,11 +310,16 @@ function taskClockStop(el) {
   clearTimeout(game.taskT);
   el?.getAnimations().forEach((a) => a.pause());
 }
+/** Fertig gespieltes Spiel: 1 Punkt fürs Avatar-Konto (wie in Vokaboom; die Lehrperson kann es ausschalten: «Auch Spiele geben Punkte») */
+function gamePoint(ok) {
+  if (ok > 0 && typeof avatarEarnPoints === 'function') avatarEarnPoints(1, null, 'game');
+}
 function runFinish(why) {
   const r = game.run;
   if (!runOn()) return;
   runPause(false);
   r.done = true; r.end = performance.now(); r.why = why;
+  gamePoint(r.ok);
   clearInterval(game.runTimer);
   game.over = true;
   try { r.onEnd?.(why); } catch (e) { console.warn(e); }

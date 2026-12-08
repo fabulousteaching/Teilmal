@@ -810,13 +810,16 @@ async function startMaze3D() {
     // Schatz
     if (S.gi >= GN && Math.hypot(S.x - cx(goal), S.z - cz(goal)) < 1.4) {
       S.done = true; fig.setAnim('cheer'); openChest();
+      runPause(true); // Schatz erreicht: die Uhr steht – während des Schlussblicks läuft keine Sanduhr mehr ab und keine Zeit dazu
       setTimeout(() => { sfx.win(); confetti(); }, 450);
-      const coin = typeof isKid === 'function' && isKid() && typeof avatarEarnCoins === 'function';
+      // Münze nur, wenn es jetzt auch eine gibt (nicht bei Münzensperre, ausgeschalteten Münzen oder erreichtem Tageslimit)
+      const coin = typeof avatarCanEarn === 'function' ? avatarCanEarn() : typeof isKid === 'function' && isKid() && typeof avatarEarnCoins === 'function';
       $('#mz3q').innerHTML = '💎 Schatz gefunden!'; const a2 = $('#mz3ask'); a2.hidden = false; a2.className = 'mz3-ask ok pop fin';
       $('#mz3clock') && ($('#mz3clock').hidden = true);
-      if (coin) game.run.coinWon = 1;
+      // gleich gutschreiben – nicht erst im Schlussblick: auf langsamen Geräten dauert der länger, und wer vorher
+      // „Zurück“ drückt, hätte die Münze sonst nie bekommen (obwohl „+1 Münze“ dastand)
+      if (coin) { game.run.coinWon = 1; try { avatarEarnCoins(1, $('#mz3'), false); } catch (e) { console.warn('Münze', e); } }
       { const h = $('#mz3hint'); if (h) h.textContent = coin ? 'Geschafft! +1 🪙 für deinen Avatar' : 'Geschafft!'; const hp = $('#mz3help'); if (hp) hp.style.display = 'none'; const jy = $('#mz3joy'); if (jy) jy.style.visibility = 'hidden'; }
-      S.fin.coin = coin; // Münze und Ergebnis folgen im Schlussblick (nach Spielzeit, auch auf langsamen Geräten)
     }
   }
 
@@ -865,7 +868,6 @@ async function startMaze3D() {
     wrap.visible = S.camDist > 1.0 && !(S.inv > 0 && Math.sin(S.t * 30) > 0.3 && !S.fall);
     if (S.fin) { // Schlussblick: Kamera vor die offene Kiste, die Figur steht daneben und jubelt
       const f = S.fin; f.k = Math.min(1, f.k + dt / 0.9); f.t = (f.t || 0) + dt;
-      if (f.coin && !f.paid && f.t > 0.9) { f.paid = true; try { avatarEarnCoins(1, $('#mz3'), false); } catch (e) { console.warn('Münze', e); } }
       if (!f.over && f.t > 3) { f.over = true; runFinish('done'); }
       const e = f.k * f.k * (3 - 2 * f.k);
       S.x = f.x0 + (f.x1 - f.x0) * e; S.z = f.z0 + (f.z1 - f.z0) * e;

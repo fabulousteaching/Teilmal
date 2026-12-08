@@ -98,7 +98,7 @@ async function kidLogin(username, pics) {
 }
 /** Mit einem Anmelde-Schlüssel als Kind anmelden. fromCookie: kam über das gemeinsame Anmelden aus Vokaboom. */
 async function kidStart(token, user, { fromCookie = false } = {}) {
-  if (isKid()) kidForget(false); else saveDB.flush();
+  if (isKid()) { try { if (typeof avatarFlushNow === 'function') await avatarFlushNow(2000); } catch { /* */ } kidForget(false); } else saveDB.flush();
   Object.assign(kid, { token, username: user, first: '', initial: '', cls: '', settings: null, sent: '', status: 'ok', sso: fromCookie, vb: false });
   STORE_KEY = KID_DB_KEY;
   db = { settings: { ...db.settings, rowsAt: 0 }, prog: emptyProg() };
@@ -158,6 +158,7 @@ function onDbSaved() { if (isKid()) kidPushSoon(); }
 
 async function kidLogout() {
   try { await kidPushNow(); } catch { /* */ }
+  try { if (typeof avatarFlushNow === 'function') await avatarFlushNow(); } catch { /* */ } // Punkte, die noch auf dem Gerät liegen, ins Münzkonto
   try { const c = await cloudClient(); await c.rpc('einmaleins_student_logout', { p_token: kid.token }); } catch { /* */ }
   if (SSO.kid.get()?.u === kid.username) SSO.kid.clear(); // gemeinsames Anmelden: auch in Vokaboom abmelden
   kidForget();
@@ -166,7 +167,7 @@ async function kidLogout() {
 function kidForget(rerender = true) {
   try { localStorage.removeItem(KID_KEY); localStorage.removeItem(KID_DB_KEY); } catch { /* */ }
   Object.assign(kid, { token: '', first: '', initial: '', username: '', cls: '', settings: null, sent: '', status: 'ok', sso: false, vb: false });
-  if (typeof AV === 'object') { AV.state = null; AV.draft = null; }
+  if (typeof AV === 'object') { AV.state = null; AV.draft = null; AV.capped = false; AV.capWarned = false; }
   STORE_KEY = MAIN_STORE_KEY;
   db = { settings: structuredClone(DEFAULT_SETTINGS), prog: emptyProg() };
   loadDB();

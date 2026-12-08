@@ -352,7 +352,8 @@ function avApply(st) {
 }
 /** Zustand auffrischen, wenn er älter als ms ist (z. B. damit eine neue Münzensperre der Lehrperson bald ankommt) */
 function avatarFresh(ms = 3 * 60e3) {
-  if (isKid() && AV.state && !AV.loading && Date.now() - (AV.at || 0) > ms) avatarLoad(true);
+  // noch gar nicht geladen (z. B. Netz beim Anmelden kurz weg): gleich nochmals versuchen – sonst fehlen die Einstellungen der Lehrperson
+  if (isKid() && !AV.loading && (!AV.state || Date.now() - (AV.at || 0) > ms)) avatarLoad(true);
 }
 /** Beim Anmelden und Auffrischen: Avatar und Münzen holen (still, ohne Fehlermeldung) */
 function avatarLoad(force = false) {
@@ -369,14 +370,15 @@ const avMine = () => (isKid() && AV.state ? AV.state.avatar : null);
    Punkte beim Üben → alle 10 Punkte eine Münze (Lehrperson kann 3–30 einstellen; pro Tag und Tool höchstens 40, prüft die Datenbank).
    Vokaboom: richtige Antwort 1 Punkt (Lernkarten geben keine Punkte), ein Wort, das vorher schon mal falsch war, +½,
    erst beim 2. oder 3. Versuch richtig ½, Test ab 80 % +3, alles richtig +5, ein fertig gespieltes Spiel +1.
-   Teilmal: jede verdiente Münze zählt hier auch.
+   Teilmal: jede verdiente Münze zählt hier auch, dazu ein fertig gespieltes Spiel +1, der Schatz im Labyrinth und je 50 Kristalle im Welten-Lauf je 1 Münze.
    Die Punkte liegen im Konto des Kindes (fab_points_add) – so gehen sie beim Wechsel des Geräts nicht verloren.
-   Auf dem Gerät steht nur, was noch nicht übertragen ist (wenige Sekunden, oder länger, wenn das Netz weg ist).
+   Auf dem Gerät steht nur, was noch nicht übertragen ist (wenige Sekunden, oder länger, wenn das Netz weg ist –
+   dann wird es nach 5 s, 10 s, 20 s … erneut versucht, sobald das Netz zurück ist sofort, und beim Abmelden ein letztes Mal).
    Ältere Datenbank ohne fab_points_add: wie früher (Punkte auf dem Gerät, Münzen über fab_coins_earn). */
 const AV_PTS_KEY = () => `fab.avpts.${kid.username || ''}`;
 /** Punkte auf diesem Gerät, die noch nicht im Konto sind */
-function avPendGet() { try { return parseFloat(localStorage.getItem(AV_PTS_KEY())) || 0; } catch { return 0; } }
-function avPendSet(v) { try { localStorage.setItem(AV_PTS_KEY(), String(Math.round(v * 100) / 100)); } catch { /* */ } }
+function avPendGet(key = AV_PTS_KEY()) { try { return parseFloat(localStorage.getItem(key)) || 0; } catch { return 0; } }
+function avPendSet(v, key = AV_PTS_KEY()) { try { localStorage.setItem(key, String(Math.round(v * 100) / 100)); } catch { /* */ } }
 /** Punkte auf dem Weg zur nächsten Münze: Konto + noch nicht übertragene */
 function avPtsGet() { return (!AV.legacy && typeof AV.state?.pts === 'number' ? AV.state.pts : 0) + avPendGet(); }
 const avPtsTxt = (x) => String(Math.round(x * 10) / 10).replace('.', ',');
@@ -398,11 +400,25 @@ function avatarEarnPoints(pts, from = null, kind = '') {
   if (avPtsGet() >= avPPC()) avFlushPoints(from);                                 // reicht für eine Münze: sofort
   else if (!AV.legacy) { clearTimeout(AV.flushT); AV.flushT = setTimeout(() => avFlushPoints(), 2500); } // sonst kurz sammeln, dann ins Konto
 }
-/** Münzen direkt gutschreiben (Teilmal: das Tool zeigt seine eigene Münz-Meldung, darum hier still) */
-function avatarEarnCoins(n, from = null, quiet = true) {
+/** Münzen direkt gutschreiben (Teilmal: das Tool zeigt seine eigene Münz-Meldung, darum hier still).
+    Eine Münze = so viele Punkte, wie die Lehrperson eingestellt hat – ist das noch nicht geladen, zuerst laden
+    (sonst gäbe es bei z. B. 20 Punkten pro Münze nur eine halbe). */
+function avatarEarnCoins(n, from = null, quiet = true, waited = false) {
   if (!isKid() || !n) return;
+  if (!AV.state && !waited) { avatarLoad().then(() => avatarEarnCoins(n, from, quiet, true)); return; }
   AV.quiet = quiet;
   avatarEarnPoints(n * avPPC(), from);
+}
+/** Heute in diesem Tool schon alle Münzen gesammelt (Tageslimit der Lehrperson)? */
+function avatarCapped() {
+  if (!isKid() || !AV.state || AV.legacy) return false;
+  return (AV.state.today || 0) >= (AV.state.dayMax ?? avCfg().dayMax ?? 40);
+}
+/** Gibt es jetzt überhaupt Münzen? (angemeldet, Münzen an, keine Sperre, Tageslimit nicht erreicht) – z. B. für „+1 Münze“ im Spiel */
+function avatarCanEarn() {
+  if (!isKid()) return false;
+  const c = avCfg();
+  return c.on !== false && c.coins !== false && !avLock() && !avatarCapped();
 }
 /** Antwort der Datenbank nach dem Gutschreiben: Zustand übernehmen, Münzen zeigen, Sperre oder Tageslimit melden */
 function avEarned(st, from, capped) {
@@ -418,49 +434,79 @@ function avEarned(st, from, capped) {
   avRunUI();
 }
 const avNoFn = (e) => /PGRST202|could not find the function|schema cache/i.test(`${e?.code || ''} ${e?.message || ''}`);
-let avFlushing = false;
-async function avFlushPoints(from = null) {
+let avFlushing = null; // laufende Übertragung (Promise)
+let avRetryMs = 0;     // Netz weg: nach 5 s, 10 s, 20 s … (höchstens 2 Min.) nochmals versuchen
+function avRetryLater(fn) {
+  avRetryMs = Math.min(120e3, avRetryMs ? avRetryMs * 2 : 5e3);
+  clearTimeout(AV.retryT);
+  AV.retryT = setTimeout(fn, avRetryMs);
+}
+function avFlushPoints(from = null) {
   clearTimeout(AV.flushT);
-  if (avFlushing || !isKid()) return;
-  if (AV.legacy) { avFlushLegacy(from); return; }
+  if (avFlushing || !isKid()) return avFlushing || Promise.resolve();
+  if (AV.legacy) return avFlushLegacy(from);
   const d = Math.min(60, avPendGet());
-  if (d <= 0) return;
-  avFlushing = true;
-  let again = false;
-  try {
-    const st = await avRpc('fab_points_add', { p_pts: d });
-    avPendSet(Math.max(0, avPendGet() - d));
-    avEarned(st, from, !!st.capped);
-    again = avPendGet() > 0;
-  } catch (e) {
-    if (avNoFn(e)) { AV.legacy = true; again = true; avCoinUI(); }   // ältere Datenbank: wie früher
-    else console.warn('Punkte gutschreiben', e);                      // offline: bleibt gespeichert und wird später übertragen
-  } finally {
-    avFlushing = false;
-    if (again) setTimeout(() => avFlushPoints(from), 400);
+  if (d <= 0) return Promise.resolve();
+  const user = kid.username, key = AV_PTS_KEY(); // inzwischen abgemeldet? Dann trotzdem beim richtigen Kind abziehen
+  avFlushing = (async () => {
+    let again = false;
+    try {
+      const st = await avRpc('fab_points_add', { p_pts: d });
+      avPendSet(Math.max(0, avPendGet(key) - d), key);
+      if (kid.username === user) { avEarned(st, from, !!st.capped); again = avPendGet() > 0; }
+      avRetryMs = 0;
+    } catch (e) {
+      if (avNoFn(e)) { AV.legacy = true; again = true; avCoinUI(); }   // ältere Datenbank: wie früher
+      else {
+        console.warn('Punkte gutschreiben', e);                         // offline: bleibt auf dem Gerät gespeichert …
+        if (!/session_invalid/.test(`${e?.message || ''}`)) avRetryLater(() => avFlushPoints()); // … und wird bald nochmals versucht
+      }
+    } finally {
+      avFlushing = null;
+      if (again) setTimeout(() => avFlushPoints(from), 400);
+    }
+  })();
+  return avFlushing;
+}
+/** Vor dem Abmelden: was noch auf dem Gerät liegt, ins Konto übertragen (höchstens ms warten) */
+async function avatarFlushNow(ms = 4000) {
+  if (!isKid() || avPendGet() <= 0) return;
+  const until = Date.now() + ms;
+  const wait = (p) => Promise.race([p, new Promise((r) => setTimeout(r, Math.max(0, until - Date.now())))]);
+  for (let i = 0; i < 4 && avPendGet() > 0 && Date.now() < until; i++) {
+    if (avFlushing) { await wait(avFlushing); continue; }
+    const before = avPendGet();
+    await wait(avFlushPoints());
+    if (avPendGet() >= before) break; // nichts übertragen (offline): bleibt für das nächste Anmelden auf diesem Gerät
   }
 }
 /** Ältere Datenbank: Punkte bleiben auf dem Gerät, ganze Münzen werden gutgeschrieben */
-async function avFlushLegacy(from = null) {
-  if (avFlushing || !isKid()) return;
+function avFlushLegacy(from = null) {
+  if (avFlushing || !isKid()) return avFlushing || Promise.resolve();
   const n = Math.min(5, Math.floor(avPendGet() / avPPC()));
-  if (n < 1) return;
-  avFlushing = true;
-  let again = false;
-  try {
-    const st = await avRpc('fab_coins_earn', { p_n: n });
-    avPendSet(Math.max(0, avPendGet() - n * avPPC()));
-    avEarned(st, from, !(st.granted > 0) && !st.locked);
-    again = st.granted > 0;
-  } catch (e) {
-    console.warn('Münzen gutschreiben', e); // offline: Punkte bleiben gespeichert und werden später eingelöst
-  } finally {
-    avFlushing = false;
-    if (again && avPendGet() >= avPPC()) setTimeout(() => avFlushLegacy(from), 400);
-  }
+  if (n < 1) return Promise.resolve();
+  avFlushing = (async () => {
+    let again = false;
+    try {
+      const st = await avRpc('fab_coins_earn', { p_n: n });
+      avPendSet(Math.max(0, avPendGet() - n * avPPC()));
+      avEarned(st, from, !(st.granted > 0) && !st.locked);
+      again = st.granted > 0;
+      avRetryMs = 0;
+    } catch (e) {
+      console.warn('Münzen gutschreiben', e); // offline: Punkte bleiben gespeichert und werden später eingelöst
+      if (!/session_invalid/.test(`${e?.message || ''}`)) avRetryLater(() => avFlushPoints());
+    } finally {
+      avFlushing = null;
+      if (again && avPendGet() >= avPPC()) setTimeout(() => avFlushLegacy(from), 400);
+    }
+  })();
+  return avFlushing;
 }
 // Seite wird verlassen oder verdeckt: was noch auf dem Gerät liegt, gleich ins Konto schicken
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.hidden && isKid() && !AV.legacy && avPendGet() > 0) avFlushPoints(); });
+// Netz wieder da: Liegengebliebenes sofort übertragen
+if (typeof window !== 'undefined') window.addEventListener('online', () => { if (isKid() && avPendGet() > 0) { avRetryMs = 0; avFlushPoints(); } });
 
 /* ---------------- Zeile am Schluss einer Übung ----------------
    „+8 Punkte – noch 2 bis zur nächsten Münze“. Das Tool setzt avatarRunHTML() in seine Schlussseite;

@@ -1159,7 +1159,9 @@ function shCpuHit(r, c) {
 }
 function shEnd(win) {
   const s = game.sh;
+  if (game.over) return;
   game.over = true;
+  gamePoint(s.ok);
   const acc = s.ok + s.wrong ? Math.round((s.ok / (s.ok + s.wrong)) * 100) : 0;
   const st = !win ? (acc >= 90 ? 1 : 0) : acc >= 95 ? 3 : acc >= 80 ? 2 : 1;
   s.amb?.(); s.amb = null;
@@ -1368,7 +1370,9 @@ function dcJudge() {
 }
 function dcEnd() {
   const d = game.dc, win = d.pts[0] > d.pts[1];
+  if (game.over) return;
   game.over = true;
+  gamePoint(d.ok);
   if (win) { sfx.win(); confetti(); }
   const acc = d.ok + d.wrong ? Math.round((d.ok / (d.ok + d.wrong)) * 100) : 0;
   $('#view').innerHTML = gameShell('dice', gameResultHTML({ st: win ? (acc === 100 ? 3 : 2) : acc === 100 ? 1 : 0, title: win ? `Gewonnen ${d.pts[0]} : ${d.pts[1]}! 🎲` : `Robo gewinnt ${d.pts[1]} : ${d.pts[0]} 🤖`,

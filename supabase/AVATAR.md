@@ -30,8 +30,10 @@ Preise: 5 bis 50 Münzen. **Anprobieren** geht immer – gekauft wird erst mit �
 ## Münzen
 
 - **Vokaboom:** richtige Antwort 1 Punkt (Lernkarten „gewusst“ ½), ein Wort, das vorher schon falsch war, +½; Test ab 80 % +3, alles richtig +5; fertig gespieltes Spiel +1. **10 Punkte = 1 Münze** (Lehrperson kann das ändern, siehe unten).
-- **Teilmal:** jede Münze, die ein Kind in den Übungen verdient, zählt auch für den Avatar.
-- Höchstens **40 Münzen pro Tag** (Lehrperson kann das ändern; prüft die Datenbank). Preise, Besitz und Tageslimit prüft die Datenbank, nicht der Browser – Schummeln über die Entwicklerwerkzeuge bringt nichts.
+- **Teilmal:** jede Münze, die ein Kind in den Übungen verdient, zählt auch für den Avatar; fertig gespieltes Spiel +1 Punkt (wie in Vokaboom).
+- **Extra-Münzen in Spielen:** Welten-Lauf (beide Tools) je 50 Kristalle 1 Münze; Rechen-Labyrinth (Teilmal) der Schatz 1 Münze – sofort, sobald die Figur bei der Kiste ist.
+- Höchstens **40 Münzen pro Tag** und Tool (Lehrperson kann das ändern; prüft die Datenbank). Preise, Besitz und Tageslimit prüft die Datenbank, nicht der Browser – Schummeln über die Entwicklerwerkzeuge bringt nichts.
+- **Übertragen:** Punkte gehen nach höchstens 2,5 s ins Konto (`fab_points_add`), eine volle Münze sofort. Ist das Netz weg, bleiben sie auf dem Gerät (`fab.avpts.<Benutzername>`) und werden nach 5 s, 10 s, 20 s … (höchstens alle 2 Minuten) erneut übertragen, beim Ereignis «online» sofort, beim Abmelden und beim Wechsel zu einem anderen Kind ein letztes Mal (`avatarFlushNow`). Ist der Avatar-Zustand noch nicht geladen, wartet eine Spiel-Münze darauf (sonst würde sie mit dem Standard von 10 Punkten gerechnet).
 
 ## Einstellungen der Lehrperson
 

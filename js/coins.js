@@ -153,7 +153,9 @@ function earnPoints(pts, from = null, task = null) {
   c.p = Math.round(c.p * 100) / 100;
   saveDB();
   updateCoinUI();
-  if (gained) coinGainFx(gained, from);
+  // Tageslimit der Lehrperson schon erreicht? Dann keine fliegende Münze – sie käme nicht im Konto an (das Konto meldet es einmal)
+  const capped = gained && kidWallet() && typeof avatarCapped === 'function' && avatarCapped();
+  if (gained && !capped) coinGainFx(gained, from);
   if (gained && typeof avatarEarnCoins === 'function') avatarEarnCoins(gained); // auch fürs Avatar-Konto (gemeinsam mit Vokaboom)
   return gained;
 }
@@ -216,6 +218,7 @@ function exCoinHTML() {
   if (gamesFree()) return '<span id="ex-coin" hidden></span>';
   const L = coinLock();
   if (L.locked) return `<span class="ex-coin locked" id="ex-coin" title="${esc(coinLockText(L))}">🔒${COIN_SVG}<b>${playCoins()}</b><small>${L.teacher ? 'keine Münzen' : `bis ${clockTxt(L.until)}`}</small></span>`;
+  if (kidWallet() && typeof avatarCapped === 'function' && avatarCapped()) return `<span class="ex-coin locked" id="ex-coin" title="Für heute hast du in Teilmal alle Münzen gesammelt. Morgen gibt es neue!">${COIN_SVG}<b>${playCoins()}</b><small>heute voll</small></span>`;
   const c = coinsOf(), th = coinThreshold();
   return `<span class="ex-coin" id="ex-coin" title="Noch ${Math.max(0, Math.ceil((th - c.p) * 10) / 10)} Punkte bis zur nächsten Münze">${COIN_SVG}<b>${playCoins()}</b><i class="coin-prog"><i style="width:${Math.min(100, (c.p / th) * 100)}%"></i></i></span>`;
 }

@@ -2061,6 +2061,7 @@ async function startKart3D() {
   function finish() {
     if (S.phase === 'done') return;
     S.phase = 'done';
+    if (typeof gamePoint === 'function') gamePoint(S.ok);
     const place = placeOf(me);
     const ms = Math.round(st.time - S.raceT0);
     stopEngine();
