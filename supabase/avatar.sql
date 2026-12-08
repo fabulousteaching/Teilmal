@@ -560,7 +560,8 @@ begin
 end;
 $$;
 
--- Lehrperson: Bonus-Münzen für ein Kind (z. B. für eine besondere Leistung), höchstens 50 auf einmal
+-- Lehrperson: Bonus-Münzen für ein Kind (z. B. für eine besondere Leistung), höchstens 500 auf einmal
+-- (liefert die gutgeschriebene Zahl; die App schickt bei einer älteren Datenbank mit 50 den Rest in weiteren Aufrufen)
 create or replace function public.fab_teacher_bonus(p_student uuid, p_n integer)
 returns integer
 language plpgsql security definer set search_path = '' as $$
@@ -575,7 +576,7 @@ begin
       into k using p_student;
   end if;
   if k is null then raise exception 'not_allowed' using errcode = '42501'; end if;
-  n := greatest(1, least(coalesce(p_n, 0), 50));
+  n := greatest(1, least(coalesce(p_n, 0), 500));
   insert into public.fab_avatars (kid_key) values (k) on conflict do nothing;
   update public.fab_avatars set coins = coins + n, earned = earned + n, updated_at = now() where kid_key = k;
   return n;

@@ -197,7 +197,7 @@ Laufen beide Tools unter **fabulousteaching.ch** (`vokaboom.fabulousteaching.ch`
   - **Konto**: anmelden (Lehrperson oder Kind), Passwort und E-Mail-Adresse ändern, abmelden
   - **Klassenübersicht**: alle Klassen mit Direktlinks (Übersicht, Kinder, Reihen, Kärtchen) und Kleines/Grosses 1×1 pro Klasse
   - **Login-Kärtchen**: Bilder, Passwort pro Kind oder Klassenpasswort, Name, QR-Code, Klassenname (gilt auch in Vokaboom)
-  - **Avatar & Münzen**: wie in Vokaboom, gilt in beiden Tools, mit Bonus-Münzen für einzelne Kinder oder die ganze Klasse
+  - **Avatar & Münzen**: wie in Vokaboom, gilt in beiden Tools, mit Bonus-Münzen für einzelne Kinder oder die ganze Klasse (+5, +10, +20 oder eine eigene Zahl von 1 bis 500; ab 51 fragt Teilmal nach)
   - **Rechnen** (nur Teilmal): Malzeichen `·` (wie im Schweizer Zahlenbuch) oder `×`, automatisch prüfen oder mit OK bestätigen
   - **Ton & Darstellung** (nur Teilmal): Töne, helle/dunkle Darstellung, Übungsstand auf dem Gerät löschen
 - Angemeldete Kinder haben statt des Menüs ihren Konto-Knopf und das Zahnrad mit denselben Einstellungen zum Rechnen und zur Darstellung.

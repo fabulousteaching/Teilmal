@@ -60,6 +60,10 @@ function menuBindOnce(m) {
   m.addEventListener('input', (e) => {
     if (e.target.id === 'av-percoin') { $('#av-percoin-val').textContent = e.target.value; $('#av-percoin-hint').textContent = menuCoinHint(+e.target.value); }
     if (e.target.id === 'av-daymax') $('#av-daymax-val').textContent = e.target.value;
+    if (e.target.id === 'bonus-num') {
+      MENU.bonus.n = Math.round(+e.target.value) || 0;
+      $$('[data-action="bonus-n"]').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.n === MENU.bonus.n)));
+    }
   });
   m.addEventListener('change', (e) => {
     const t = e.target;
@@ -173,11 +177,12 @@ function menuSectionHTML(sec) {
         </fieldset>
         <section class="menu-group">
           <h3>Bonus-Münzen verteilen</h3>
-          <p class="small muted">Für eine besondere Leistung, als Belohnung oder zum Start. Höchstens 50 auf einmal.</p>
+          <p class="small muted">Für eine besondere Leistung, als Belohnung oder zum Start. +5, +10 oder +20 antippen – oder eine eigene Zahl eingeben (1 bis ${BONUS_MAX} pro Kind).</p>
           <div class="bonus-row">
             <select id="bonus-cls" aria-label="Klasse"><option value="">Klasse wählen …</option>${(klass.list || []).map((c) => `<option value="${c.id}" ${MENU.bonus.cls === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
             <select id="bonus-kid" aria-label="Kind" ${kids.length ? '' : 'disabled'}><option value="">Kind wählen …</option><option value="*" ${MENU.bonus.kid === '*' ? 'selected' : ''}>Ganze Klasse</option>${kids.map((k) => `<option value="${k.id}" ${MENU.bonus.kid === k.id ? 'selected' : ''}>${esc(kidName(k))}</option>`).join('')}</select>
             ${seg('bonus-n', 'n', MENU.bonus.n, [[5, '+5'], [10, '+10'], [20, '+20']])}
+            <label class="bonus-num"><span>oder</span><input id="bonus-num" type="number" inputmode="numeric" min="1" max="${BONUS_MAX}" step="1" value="${MENU.bonus.n}" aria-label="Anzahl Münzen (1 bis ${BONUS_MAX})"><span>Münzen</span></label>
             <button type="button" class="btn primary" data-action="bonus-give">Verteilen</button>
           </div>
         </section>`;
@@ -240,19 +245,42 @@ function menuSaveAvatarCfg() {
     } catch (e) { toast('Speichern hat nicht geklappt. Bist du online?', 'bad'); }
   }, 400);
 }
+/** Bonus-Münzen: höchstens so viele pro Kind und Mal (die Datenbank nimmt pro Aufruf höchstens 500, ältere Stände 50 –
+    gibt sie weniger als verlangt, schickt die App den Rest in weiteren Aufrufen) */
+const BONUS_MAX = 500;
 async function menuGiveBonus() {
-  const { cls, kid: k, n } = MENU.bonus;
+  const { cls, kid: k } = MENU.bonus;
+  const inp = $('#bonus-num');
+  const raw = inp ? inp.value.trim() : String(MENU.bonus.n);
+  const n = Number(raw);
   if (!cls || !k) { toast('Wähle zuerst Klasse und Kind.'); return; }
+  if (!raw || !Number.isInteger(n) || n < 1 || n > BONUS_MAX) { toast(`Gib eine ganze Zahl von 1 bis ${BONUS_MAX} ein.`); inp?.focus(); return; }
+  MENU.bonus.n = n;
   const ids = k === '*' ? studentsOf(cls).map((x) => x.id) : [k];
+  if (n > 50 && !confirm(ids.length > 1 ? `Wirklich allen ${ids.length} Kindern je ${n} Münzen geben?` : `Wirklich ${n} Münzen geben?`)) return;
+  if (MENU.bonus.busy) return;
+  MENU.bonus.busy = true;
+  let given = 0, kids = 0;
   try {
     const c = await cloudClient();
     for (const id of ids) {
-      const { error } = await c.rpc('fab_teacher_bonus', { p_student: id, p_n: n });
-      if (error) throw error;
+      let left = n;
+      while (left > 0) {
+        const { data, error } = await c.rpc('fab_teacher_bonus', { p_student: id, p_n: left });
+        if (error) throw error;
+        const got = Math.min(left, Math.max(0, Math.round(+data || 0)));
+        if (!got) throw new Error('bonus_none');
+        left -= got; given += got;
+      }
+      kids++;
     }
     if (typeof confetti === 'function') confetti();
-    toast(ids.length > 1 ? `${ids.length} Kinder bekommen je ${n} Münzen. 🪙` : `${n} Münzen verschenkt. 🪙`);
-  } catch (e) { toast('Das hat nicht geklappt. Wurde supabase/avatar.sql in Supabase nochmals ausgeführt?', 'bad'); }
+    toast(ids.length > 1 ? `${ids.length} Kinder bekommen je ${n} Münzen. 🪙` : `${n} ${n === 1 ? 'Münze' : 'Münzen'} verschenkt. 🪙`);
+  } catch (e) {
+    toast(given ? (ids.length === 1 ? `Unterbrochen: ${given} von ${n} Münzen verteilt. Bist du online?`
+        : `Unterbrochen: ${kids} von ${ids.length} Kindern ${kids === 1 ? 'hat' : 'haben'} alles bekommen (insgesamt ${given} Münzen verteilt). Bist du online?`)
+      : 'Das hat nicht geklappt. Wurde supabase/avatar.sql in Supabase nochmals ausgeführt?', 'bad');
+  } finally { MENU.bonus.busy = false; }
 }
 
 const menuActions = {
@@ -261,7 +289,7 @@ const menuActions = {
     openMenu(el.dataset.sec);
     $(`.menu-tab[data-sec="${el.dataset.sec}"]`)?.focus({ preventScroll: true });
   },
-  'bonus-n': (el) => { MENU.bonus.n = +el.dataset.n; $$('[data-action="bonus-n"]').forEach((b) => b.setAttribute('aria-pressed', String(b === el))); },
+  'bonus-n': (el) => { MENU.bonus.n = +el.dataset.n; $$('[data-action="bonus-n"]').forEach((b) => b.setAttribute('aria-pressed', String(b === el))); const i = $('#bonus-num'); if (i) i.value = el.dataset.n; },
   'bonus-give': () => menuGiveBonus(),
   'menu-class': (el) => { closeModal(true); openClass(el.dataset.id, el.dataset.tab); },
   'menu-class-size': (el) => {
