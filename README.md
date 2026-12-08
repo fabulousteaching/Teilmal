@@ -60,8 +60,9 @@ Wie viele Rechnungen eine Runde im Trainer und beim Auswählen hat, legt die Leh
 
 Die Spiele kosten **1 Münze**. Münzen verdient man nur in den Übungen:
 
-- Jede richtige Antwort bringt Punkte: 1 Punkt, **1,5 Punkte**, wenn die Rechnung noch Mühe macht oder wackelt, und etwas extra für eine schnelle Antwort (unter 3 Sekunden). Beim Auswählen und auf der Reihen-Treppe gibt es etwas weniger, weil es leichter ist (auf der Treppe nur, wenn es auf Anhieb stimmt).
+- Jede richtige Antwort bringt Punkte: 1 Punkt, **1,5 Punkte**, wenn die Rechnung noch Mühe macht oder wackelt, und etwas extra für eine schnelle Antwort (unter 3 Sekunden). Beim Auswählen gibt es etwas weniger (¾), weil es leichter ist.
 - Eine gute Runde gibt einen Bonus (alles richtig: 4 Punkte, mindestens 80 % richtig: 2 Punkte).
+- **Reihen-Treppe deutlich weniger:** Der Reihe nach rechnen (1 · 7, 2 · 7, 3 · 7 …) ist viel leichter als gemischte Rechnungen. Darum gibt es pro Stufe (nur wenn es auf Anhieb stimmt) **0,4 Punkte**, ohne Extra für schwierige oder schnelle Rechnungen, und einen kleineren Rundenbonus (alles richtig 2, ab 80 % 1). Bei leichten Reihen noch weniger: **2er, 5er, 11er, 20er** 0,2 Punkte pro Stufe (Bonus 1 nur bei alles richtig), **1er und 10er** 0,1 Punkte und kein Bonus. Eine fehlerfreie Treppe bringt also 10 bzw. 5 bzw. 2 Punkte – 20 Rechnungen im Trainer ohne Fehler etwa 25–35. Vor dem Start steht, wie viele Punkte die gewählte Reihe bringt.
 - **Fair für alle:** Wie viele Punkte eine Münze kostet, hängt davon ab, wie sicher die geübten Rechnungen schon sitzen – **12 Punkte**, wenn noch vieles Mühe macht, bis **20 Punkte**, wenn fast alles sitzt. Starke Kinder müssen etwas mehr leisten, schwächere kommen schneller zu einer Münze. Und wer gezielt seine schwierigen Rechnungen übt, verdient mehr.
 - Die Münzen stehen oben rechts, mit einem kleinen Balken bis zur nächsten Münze. Antippen erklärt das System.
 - Lehrpersonen spielen gratis (zum Ausprobieren). In der Übersicht sehen sie pro Kind, wie viele Münzen es verdient und ausgegeben hat.

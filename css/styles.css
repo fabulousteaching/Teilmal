@@ -1529,3 +1529,7 @@ td.hard-chips { display: table-cell; }
 .invite-link { width: 100%; font-size: .85rem; margin: .4rem 0; }
 .team-modal .modal-body { display: grid; gap: .7rem; }
 .team-modal .row.end { justify-content: flex-end; }
+
+/* Reihen-Treppe: Hinweis auf weniger Punkte */
+.stair-coin-note { display: flex; gap: 8px; align-items: flex-start; margin: .6rem 0 0; padding: .55rem .8rem; border-radius: 14px; background: var(--sun-wash); color: #6b4a00; font-size: .88rem; }
+.stair-coin-note .coin-svg { width: 20px; height: 20px; flex: none; margin-top: 1px; }

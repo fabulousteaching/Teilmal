@@ -7,6 +7,8 @@
  *    12 Punkte, wenn noch vieles Mühe macht, bis 20 Punkte, wenn fast alles sitzt.
  *    Starke Kinder müssen also etwas mehr leisten, schwächere kommen schneller zu einer Münze.
  *  - Eine gut gelöste Runde gibt einen Bonus.
+ *  - Reihen-Treppe: viel leichter als freies Rechnen (der Reihe nach, immer ± die Reihe) → deutlich weniger Punkte, ohne Extra
+ *    für schwierige oder schnelle Rechnungen; bei leichten Reihen noch weniger (siehe STAIR_PTS).
  *  - Reihensperre gegen «leichte Reihen sammeln»: Nur die 1er-, 2er-, 5er-, 10er- und 20er-Reihe können gesperrt werden.
  *    Wird eine davon innert kurzer Zeit ganz oft hintereinander geübt (bei mind. 35 der letzten 40 Antworten in den
  *    Übungen nur leichte Reihen ausgewählt, darunter diese; alles innert 15 Minuten), gibt es für sie 30 Minuten lang keine Münzen. Üben geht ganz normal
@@ -113,6 +115,24 @@ function pointsFor(before, ms, ok, factor = 1) {
   if (ms < 3000) p += 0.25;
   return p * factor;
 }
+/* ---------------- Reihen-Treppe: weniger Punkte ----------------
+   Auf der Treppe rechnet man der Reihe nach (1·7, 2·7, 3·7 …) – jede Stufe ist nur «plus die Reihe». Das ist viel leichter als
+   gemischte Rechnungen im Trainer. Darum: pro richtige Stufe (auf Anhieb) nur ein Bruchteil eines Punkts, ohne Extra für
+   schwierige oder schnelle Rechnungen, und ein kleinerer Rundenbonus. Bei den leichten Reihen noch weniger.
+   Fehlerfreie Treppe (20 Stufen): 3er–9er und 12er–19er 10 Punkte · 2er, 5er, 11er, 20er 5 Punkte · 1er, 10er 2 Punkte.
+   (Zum Vergleich: 20 Rechnungen im Trainer ohne Fehler ≈ 25–35 Punkte.) */
+const STAIR_PTS = { 1: 0.1, 10: 0.1, 2: 0.2, 5: 0.2, 11: 0.2, 20: 0.2 }; // alle anderen Reihen: 0,4
+const stairPoints = (b) => STAIR_PTS[b] ?? 0.4;
+/** Rundenbonus der Treppe: schwierige Reihen 2 (alles richtig) bzw. 1 (ab 80 %), leichte 1 (alles richtig), 1er/10er keiner */
+function stairBonus(b, acc) {
+  const per = stairPoints(b);
+  if (per <= 0.1) return 0;
+  if (per <= 0.2) return acc >= 1 ? 1 : 0;
+  return acc >= 1 ? 2 : acc >= 0.8 ? 1 : 0;
+}
+/** Punkte einer ganzen fehlerfreien Treppe (für den Hinweis vor dem Start) */
+const stairFull = (b) => Math.round(stairPoints(b) * 20 + stairBonus(b, 1));
+
 /** Punkte gutschreiben; liefert die Zahl neuer Münzen */
 function earnPoints(pts, from = null, task = null) {
   if (!pts) return 0;
@@ -235,6 +255,7 @@ function openCoinsInfo() {
       <li><b>Üben bringt Punkte:</b> Jede richtige Antwort in den Übungen gibt 1 Punkt.</li>
       <li><b>Schwierige Rechnungen zählen mehr:</b> Rechnungen, die dir noch Mühe machen, geben 1,5 Punkte. Schnelle Antworten etwas extra.</li>
       <li><b>Gute Runde = Bonus:</b> Mindestens 80 % richtig gibt 2 Punkte dazu, alles richtig 4.</li>
+      <li><b>Reihen-Treppe gibt weniger:</b> Der Reihe nach rechnen ist leichter. Eine fehlerfreie Treppe bringt 10 Punkte, mit der 2er-, 5er-, 11er- oder 20er-Reihe 5 Punkte, mit der 1er- oder 10er-Reihe nur 2.</li>
       <li><b>Eine Münze = ${th} Punkte.</b> Je sicherer du schon rechnest, desto mehr Punkte braucht eine Münze.</li>
       <li><b>Keine Münzen fürs «Leichte-Reihen-Sammeln»:</b> Wer die 1er-, 2er-, 5er-, 10er- oder 20er-Reihe ganz oft hintereinander übt, bekommt dafür eine halbe Stunde lang keine Münzen. Üben geht trotzdem, und andere Reihen bringen weiter Münzen.</li>
       <li><b>Ein Spiel kostet ${GAME_COST} Münze.</b></li>
