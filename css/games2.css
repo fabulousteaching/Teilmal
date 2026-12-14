@@ -155,6 +155,20 @@
 .live-chip .av-mini :is(svg, img) { width: 100%; height: 100%; }
 @keyframes lv-pop { from { transform: scale(.6); opacity: 0; } }
 .live-me { text-align: center; color: var(--ink-3); margin: 0; }
+/* Live: Kind wartet – Avatar gestalten oder verlassen */
+.live-wait .btn { margin-top: .4rem; }
+.live-wait .live-leave { display: block; margin: 1rem auto 0; }
+/* Live: Leiste, solange ein Kind im Spiel ist, aber gerade etwas anderes anschaut (z. B. den Avatar) – feste Farben, auch im dunklen Modus */
+.live-bar { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 940;
+  display: flex; align-items: center; gap: .7rem; max-width: calc(100vw - 20px); padding: .45rem .5rem .45rem 1rem; border-radius: 999px;
+  background: linear-gradient(135deg, #0F766E, #0E7490); color: #fff; font-size: .95rem; box-shadow: 0 10px 30px rgba(15, 118, 110, .4);
+  animation: live-bar-in .35s cubic-bezier(.3, .7, .4, 1.2); }
+.live-bar .btn { background: #fff; color: #0B5E58; border: 0; font-weight: 700; white-space: nowrap; }
+.live-bar-txt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes live-bar-in { from { transform: translate(-50%, 140%); } }
+body.has-live-bar .toasts { bottom: calc(5rem + env(safe-area-inset-bottom, 0px)); }
+body.has-live-bar #app { padding-bottom: 4.5rem; }
+@media (max-width: 520px) { .live-bar { font-size: .9rem; gap: .5rem; padding-left: .9rem; } .live-bar .lb-k { display: none; } }
 .live-setup { display: grid; gap: .7rem; }
 .live-setup h3 { margin: 0; display: flex; align-items: center; gap: .4rem; }
 .ls-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }

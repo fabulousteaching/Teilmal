@@ -123,12 +123,14 @@ function render() {
   }
 }
 function go(view, extra = {}) {
-  if (ui.view === 'live' && view !== 'live' && typeof liveStop === 'function') liveStop(); // Live-Spiel verlassen
+  // Live-Spiel verlassen – ausser als mitspielendes Kind: das bleibt dabei (z. B. Avatar gestalten im Warteraum) bis „Spiel verlassen“
+  if (ui.view === 'live' && view !== 'live' && typeof liveStop === 'function' && !(LV.role === 'player' && !LV.st.over)) liveStop();
   stopAll();
   Object.assign(ui, extra);
   ui.view = view;
   if (typeof avatarFresh === 'function') avatarFresh(); // z. B. neue Münzensperre der Lehrperson
   render();
+  if (typeof liveBar === 'function') liveBar(); // Leiste „Du bist im Live-Spiel“, solange das Kind woanders ist
   window.scrollTo({ top: 0 });
   $('#view')?.focus({ preventScroll: true });
 }
