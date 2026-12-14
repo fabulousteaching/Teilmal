@@ -165,6 +165,7 @@ async function kidLogout() {
   toast('Abgemeldet. Tschüss!');
 }
 function kidForget(rerender = true) {
+  if (typeof LV === 'object' && LV.role === 'player') liveStop(); // abgemeldet: auch aus dem Live-Spiel raus
   try { localStorage.removeItem(KID_KEY); localStorage.removeItem(KID_DB_KEY); } catch { /* */ }
   Object.assign(kid, { token: '', first: '', initial: '', username: '', cls: '', settings: null, sent: '', status: 'ok', sso: false, vb: false });
   if (typeof AV === 'object') { AV.state = null; AV.draft = null; AV.capped = false; AV.capWarned = false; }
