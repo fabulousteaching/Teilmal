@@ -750,6 +750,7 @@ async function runnerStart(host, opts) {
     one(c1 + HW1, c2 + HW1);
     addShoulder(c1 - HWF, c2 + HWF, legAt(c1 + 1));
     addTurn(c2, -dir);
+    clearNewLegs(legs.length - 2);
     one(c2 + HW1, e);
     addShoulder(c2 - HWF, e, legAt(c2 + 1));
     addObs('low', 0, d + 16);
@@ -965,7 +966,10 @@ async function runnerStart(host, opts) {
 
   /* ---------------- Treffer ---------------- */
   function crash(ob) {
-    if (S.inv > 0) return;
+    if (S.inv > 0) { // kurz nach einem Treffer: nicht durch einen ganzen Block (Haus, Wagen …) hindurch – er zerfällt, kostet aber nichts
+      if (ob.top != null) { ob.hit = true; ob.pool.hide(ob.i); debris(wpos(ob.d0 + 0.3, ob.x, ob.base)); sound('noise', 0.2, { freq: 500, gain: 0.05 }); }
+      return;
+    }
     ob.hit = true; ob.pool.hide(ob.i);
     debris(wpos(ob.d0 + 0.3, ob.x, ob.base));
     sound('noise', 0.3, { freq: 500, gain: 0.08 }); sound('tone', [220, 147], 0.12, 'sawtooth', 0.05);
@@ -1005,6 +1009,11 @@ async function runnerStart(host, opts) {
   ctx.sceneryD = -40;
   const slices = new Map();
   const segDist = (px, pz, ax, az, bx, bz) => { const vx = bx - ax, vz = bz - az, l2 = vx * vx + vz * vz || 1; const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / l2)); return Math.hypot(px - ax - vx * t, pz - az - vz * t); };
+  /** Wegabschnitt i bis zur nächsten Kurve. Der letzte geht weiter, als schon geplant ist: nach einer Strasse mit
+   *  Kurven kommt die nächste frühestens 160 m später (Kurve also frühestens 210 m nach dem Anfang dieses Stücks),
+   *  und jede neue Kurve liegt mindestens 26 m hinter dem schon Geplanten. */
+  function legEnd(i) { return i + 1 < legs.length ? legs[i + 1].d0 + HW1 + 1 : Math.max(genD + 26, legs[i].d0 + 210); }
+  const clearR = (r) => RN.LW * 1.5 + 1.5 + r; // so weit muss die Mitte eines Teils (Grundfläche r) vom Weg weg sein
   /** Liegt ein Teil auf einem anderen Wegabschnitt (nach einer Kurve)? */
   function hitsOtherLeg(p, d, r) {
     if (legs.length < 2) return false;
@@ -1012,12 +1021,25 @@ async function runnerStart(host, opts) {
     for (let i = 0; i < legs.length; i++) {
       const L = legs[i];
       if (L === own) continue;
-      const end = i + 1 < legs.length ? legs[i + 1].d0 + HW1 + 1 : Math.max(genD, L.d0 + 60);
+      const end = legEnd(i);
       if (end < d - 200 || L.d0 > d + 200) continue;
       const a = wposL(L, L.d0 - 2, 0), b = wposL(L, end, 0);
-      if (segDist(p.x, p.z, a.x, a.z, b.x, b.z) < RN.LW * 1.5 + 1.5 + r) return true;
+      if (segDist(p.x, p.z, a.x, a.z, b.x, b.z) < clearR(r)) return true;
     }
     return false;
+  }
+  /** Neue Kurven geplant: was weit voraus schon steht und nun auf dem neuen Weg läge (z. B. eine riesige Pyramide), kommt weg */
+  function clearNewLegs(from) {
+    for (let i = Math.max(1, from); i < legs.length; i++) {
+      const L = legs[i], a = wposL(L, L.d0 - 2, 0), b = wposL(L, legEnd(i), 0);
+      for (const sl of slices.values()) {
+        sl.list = sl.list.filter((rec) => {
+          if (rec.span || segDist(rec.a[0], rec.a[2], a.x, a.z, b.x, b.z) >= clearR(rec.r)) return true;
+          const P = ctx.pools[rec.kind]; (rec.fine ? P.near : P.far).hide(rec.i);
+          return false;
+        });
+      }
+    }
   }
   const tmpP = new T.Vector3();
   const TRACK_HW = RN.LW * 1.5 + 0.3; // Laufspuren (ohne Rand)
@@ -1027,13 +1049,22 @@ async function runnerStart(host, opts) {
     const K = kinds[kind];
     if (K?.def.span && corners.some((c) => Math.abs(c.d - d) < 14)) return; // über die Bahn gespannt: nicht in Kurven
     if (K && !K.geo.boundingBox) K.geo.computeBoundingBox();
-    // Nichts aus der Kulisse auf die Laufspuren (z. B. Ränder von Dünen): seitlich neben die Bahn schieben
-    if (K && !K.def.span && y < 2.5 && groundBase(d) != null) {
+    // Nichts aus der Kulisse auf die Laufspuren (z. B. Ränder von Dünen): seitlich neben die Bahn schieben –
+    // auch wenn das Teil über einer Lücke oder vor dem Start steht und nur mit dem Rand über den Weg reicht
+    if (K && !K.def.span && y < 2.5) {
       const bb = K.geo.boundingBox, sx = typeof sc === 'number' ? sc : sc[0], sz = typeof sc === 'number' ? sc : sc[2];
       const c = Math.cos(ry), sn = Math.sin(ry);
-      let lo = Infinity, hi = -Infinity;
-      for (const x of [bb.min.x * sx, bb.max.x * sx]) for (const z of [bb.min.z * sz, bb.max.z * sz]) { const v = x * c + z * sn; lo = Math.min(lo, v); hi = Math.max(hi, v); }
-      if (lat + hi > -TRACK_HW && lat + lo < TRACK_HW) lat = lat >= 0 ? TRACK_HW - lo + 0.05 : -TRACK_HW - hi - 0.05;
+      let lo = Infinity, hi = -Infinity, alo = Infinity, ahi = -Infinity;
+      for (const x of [bb.min.x * sx, bb.max.x * sx]) for (const z of [bb.min.z * sz, bb.max.z * sz]) {
+        const v = x * c + z * sn, u = x * sn - z * c; // seitlich, entlang des Wegs
+        lo = Math.min(lo, v); hi = Math.max(hi, v); alo = Math.min(alo, u); ahi = Math.max(ahi, u);
+      }
+      if (lat + hi > -TRACK_HW && lat + lo < TRACK_HW) {
+        const n = Math.max(1, Math.ceil((ahi - alo) / 2));
+        let onWay = groundBase(d) != null;
+        for (let k = 0; k <= n && !onWay; k++) onWay = groundBase(d + alo + ((ahi - alo) * k) / n) != null;
+        if (onWay) lat = lat >= 0 ? TRACK_HW - lo + 0.05 : -TRACK_HW - hi - 0.05;
+      }
     }
     const L = legAt(d);
     const p = wposL(L, d, lat, y, tmpP);
@@ -1047,7 +1078,7 @@ async function runnerStart(host, opts) {
     let sl = slices.get(si);
     if (!sl) { sl = { list: [], fine: false }; slices.set(si, sl); }
     const fine = sl.fine || !P.far || d < S.d + NEAR;
-    const rec = { kind, a: [p.x, p.y, p.z, ry + L.th, sc, rx, rz], fine };
+    const rec = { kind, a: [p.x, p.y, p.z, ry + L.th, sc, rx, rz], fine, r, span: !!K?.def.span };
     rec.i = (fine ? P.near : P.far).add(...rec.a);
     sl.list.push(rec);
   };
