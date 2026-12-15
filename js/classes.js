@@ -75,6 +75,7 @@ function mergeProg(a, b) {
   out.at = Math.max(A.at, B.at);
   Object.entries(A.f).forEach(([k, s]) => { const r = B.f[k]; if (!r || s.n > r.n || (s.n === r.n && s.t > r.t)) out.f[k] = s; });
   Object.entries(A.days).forEach(([d, n]) => { out.days[d] = Math.max(n, B.days[d] || 0); });
+  Object.entries(A.dl).forEach(([d, e]) => { const o = B.dl[d]; if (!o || e.n > o.n) out.dl[d] = structuredClone(e); }); // Tagesprotokoll: der Tag mit mehr Antworten
   Object.entries(A.base || {}).forEach(([k, v]) => { const o = B.base?.[k]; if (!o || v.n > o.n) out.base[k] = { ...v }; }); // übliches Tempo: das mit mehr Antworten
   const lower = (k) => LOWER_BETTER.has(k) || /^b:[a-z]+:speed:/.test(k); // Speed-Zeiten: weniger ist besser
   Object.entries(A.best).forEach(([k, v]) => { const o = B.best[k]; out.best[k] = o == null ? v : lower(k) ? Math.min(v, o) : Math.max(v, o); });
@@ -1705,6 +1706,160 @@ function coinLockPanelHTML(c, rows) {
   </div>`;
 }
 
+/* ---------- Zeitraum der Übersicht ----------
+   Die Lehrperson wählt oben in der Übersicht einen Zeitraum (Heute, 5, 10, 30 Tage, Alles oder mit dem Regler bzw. den
+   Datumsfeldern von–bis). Gelöst, Richtig, Tempo, Übungszeit, Fehler und die schwierigsten Rechnungen der Klasse zählen
+   dann nur diesen Zeitraum. Grundlage ist das Tagesprotokoll im Übungsstand (prog.dl, seit Dezember 2026); für frühere
+   Tage ist nur die Anzahl gelöster Rechnungen bekannt (prog.days). «Sitzen» und die Tafeln zeigen immer den Stand jetzt. */
+const OV_RANGE_KEY = 'einmaleins.ovRange';
+const OV_PRESETS = [['1', 'Heute'], ['5', '5 Tage'], ['10', '10 Tage'], ['30', '30 Tage'], ['all', 'Alles']];
+const OV_SPAN = 90; // so viele Tage zeigt der Regler höchstens
+function ovRangeState() {
+  if (!klass.range) { try { klass.range = JSON.parse(localStorage.getItem(OV_RANGE_KEY) || 'null'); } catch { /* */ } }
+  const r = klass.range;
+  return r && (OV_PRESETS.some(([v]) => v === r.preset) || (r.preset === 'custom' && /^\d{4}-\d\d-\d\d$/.test(r.from) && /^\d{4}-\d\d-\d\d$/.test(r.to))) ? r : (klass.range = { preset: 'all' });
+}
+function ovRangeSet(r) {
+  klass.range = r;
+  try { localStorage.setItem(OV_RANGE_KEY, JSON.stringify(r)); } catch { /* */ }
+}
+/** Gewählter Zeitraum { from, to } (Tage JJJJ-MM-TT, beide inklusive) – null = alles */
+function ovRange() {
+  const r = ovRangeState(), end = today();
+  if (r.preset === 'all') return null;
+  if (r.preset === 'custom') return r.from <= r.to ? { from: r.from, to: r.to } : { from: r.to, to: r.from };
+  return { from: dayAdd(end, -(+r.preset - 1)), to: end };
+}
+const dayDate = (key) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d); };
+const dayShort = (key) => dayDate(key).toLocaleDateString('de-CH', { weekday: 'short', day: 'numeric', month: 'numeric' });
+const dayCount = (R) => Math.round((dayDate(R.to) - dayDate(R.from)) / 864e5) + 1;
+function ovRangeLabel(R) {
+  if (!R) return 'Alles seit Beginn';
+  const n = dayCount(R), t = today();
+  if (n === 1) return R.to === t ? `Heute, ${dayShort(t)}` : R.to === dayAdd(t, -1) ? `Gestern, ${dayShort(R.to)}` : dayShort(R.to);
+  return `${dayShort(R.from)} – ${R.to === t ? 'heute' : dayShort(R.to)} · ${n} Tage`;
+}
+/** Übungszeit lesbar: «45 s», «12 Min.», «1 Std. 5 Min.» */
+function durTxt(ms) {
+  const m = Math.round(ms / 60e3);
+  if (ms < 60e3) return ms ? `${Math.max(1, Math.round(ms / 1000))} s` : '–';
+  return m < 60 ? `${m} Min.` : `${Math.floor(m / 60)} Std.${m % 60 ? ` ${m % 60} Min.` : ''}`;
+}
+/** Was ein Kind im Zeitraum geübt hat (aus dem Tagesprotokoll; ältere Tage nur die Anzahl) */
+function rangeStats(p, R) {
+  const o = { n: 0, days: 0, dn: 0, w: 0, ms: 0, mn: 0, t: 0, x: {}, per: [], old: 0 };
+  if (!p || !R) return o;
+  Object.entries(p.days || {}).forEach(([d, n]) => {
+    if (d < R.from || d > R.to || !(n > 0)) return;
+    o.n += n; o.days++;
+    const e = p.dl?.[d];
+    o.per.push({ d, n, w: e ? e.w : null });
+    if (!e) { o.old++; return; }
+    o.dn += e.n; o.w += e.w; o.ms += e.ms; o.mn += e.mn; o.t += e.t;
+    Object.entries(e.x).forEach(([k, v]) => { const a = o.x[k] || (o.x[k] = [0, 0]); a[0] += v[0]; a[1] += v[1]; });
+  });
+  o.per.sort((a, b) => (a.d < b.d ? -1 : 1));
+  o.acc = o.dn ? (o.dn - o.w) / o.dn : null;
+  o.avg = o.mn ? o.ms / o.mn : 0;
+  o.errs = Object.entries(o.x).filter(([, v]) => v[1] > 0).sort((a, b) => b[1][1] - a[1][1] || b[1][1] / b[1][0] - a[1][1] / a[1][0]);
+  return o;
+}
+/** Oben in der Übersicht: Zeitraum wählen (Knöpfe, Regler über den letzten Tagen mit Balken, Datumsfelder) */
+function rangePanelHTML(rows, R) {
+  const end = today(), st = ovRangeState();
+  let first = dayAdd(end, -13); // mindestens zwei Wochen
+  rows.forEach((r) => Object.keys(r.p?.days || {}).forEach((d) => { if (d < first) first = d; }));
+  const start = first < dayAdd(end, -(OV_SPAN - 1)) ? dayAdd(end, -(OV_SPAN - 1)) : first;
+  const span = [];
+  for (let d = start; d <= end; d = dayAdd(d, 1)) span.push(d);
+  const per = span.map((d) => rows.reduce((s, r) => s + (r.p?.days?.[d] || 0), 0));
+  const max = Math.max(1, ...per);
+  const from = R ? R.from : start, to = R ? R.to : end;
+  const idx = (d) => Math.max(0, Math.min(span.length - 1, Math.round((dayDate(d) - dayDate(start)) / 864e5)));
+  let oldest = end;
+  rows.forEach((r) => Object.keys(r.p?.days || {}).forEach((d) => { if (d < oldest) oldest = d; }));
+  return `<div class="panel range-panel" id="range-panel" data-start="${start}" data-n="${span.length}">
+    <div class="stats-head"><h2>📅 Zeitraum</h2><span class="range-label" id="range-label">${esc(ovRangeLabel(R))}</span></div>
+    <div class="seg small range-presets" role="group" aria-label="Zeitraum">${OV_PRESETS.map(([v, t]) => `<button type="button" class="seg-btn" data-action="ov-range" data-r="${v}" aria-pressed="${st.preset === v}">${t}</button>`).join('')}</div>
+    <div class="range-chart" style="--n:${span.length}">
+      <div class="range-bars" aria-hidden="true">${per.map((n, i) => `<i class="${span[i] >= from && span[i] <= to ? 'on' : ''}" data-i="${i}" title="${esc(dayShort(span[i]))}: ${n} ${n === 1 ? 'Rechnung' : 'Rechnungen'}"><b style="height:${n ? Math.max(4, (n / max) * 100) : 0}%"></b></i>`).join('')}</div>
+      <div class="range-slider" style="--a:${idx(from)};--b:${idx(to)}">
+        <input type="range" id="rg-from" min="0" max="${span.length - 1}" step="1" value="${idx(from)}" aria-label="Von (Tag)">
+        <input type="range" id="rg-to" min="0" max="${span.length - 1}" step="1" value="${idx(to)}" aria-label="Bis (Tag)">
+      </div>
+      <div class="range-axis"><span>${esc(dayShort(start))}</span><span>heute</span></div>
+    </div>
+    <div class="range-dates">
+      <label>von <input type="date" id="rg-d-from" value="${from}" min="${oldest}" max="${end}"></label>
+      <label>bis <input type="date" id="rg-d-to" value="${to}" min="${oldest}" max="${end}"></label>
+      <span class="muted small">Balken = gelöste Rechnungen der Klasse pro Tag · Regler ziehen oder Daten wählen</span>
+    </div>
+  </div>`;
+}
+/** Regler und Datumsfelder: beim Ziehen gleich anzeigen, beim Loslassen die Übersicht neu rechnen */
+function bindRangePanel() {
+  const panel = $('#range-panel');
+  if (!panel) return;
+  const start = panel.dataset.start, n = +panel.dataset.n;
+  const f = $('#rg-from'), t = $('#rg-to'), df = $('#rg-d-from'), dt = $('#rg-d-to');
+  const show = (a, b) => {
+    const R = { from: dayAdd(start, a), to: dayAdd(start, b) };
+    $('#range-label').textContent = ovRangeLabel(R);
+    panel.querySelectorAll('.range-bars i').forEach((el) => el.classList.toggle('on', +el.dataset.i >= a && +el.dataset.i <= b));
+    panel.querySelector('.range-slider').style.cssText = `--a:${a};--b:${b}`;
+    df.value = R.from; dt.value = R.to;
+    return R;
+  };
+  const commit = (R) => {
+    const end = today(), len = dayCount(R);
+    const pre = R.to === end && OV_PRESETS.find(([v]) => v !== 'all' && +v === len);
+    ovRangeSet(pre ? { preset: pre[0] } : { preset: 'custom', from: R.from, to: R.to });
+    const focus = document.activeElement?.id; // mit der Tastatur: der Regler bleibt in der Hand
+    render();
+    if (focus && /^rg-/.test(focus)) $(`#${focus}`)?.focus({ preventScroll: true });
+  };
+  const onSlide = (moved) => {
+    let a = +f.value, b = +t.value;
+    if (a > b) { if (moved === f) b = a; else a = b; f.value = a; t.value = b; }
+    return show(a, b);
+  };
+  [f, t].forEach((el) => {
+    el.addEventListener('input', () => onSlide(el));
+    el.addEventListener('change', () => commit(onSlide(el)));
+  });
+  // Tippen auf einen Balken: nur diesen Tag
+  panel.querySelector('.range-bars').addEventListener('click', (e) => {
+    const i = e.target.closest('i')?.dataset.i;
+    if (i == null) return;
+    commit({ from: dayAdd(start, +i), to: dayAdd(start, +i) });
+  });
+  [df, dt].forEach((el) => el.addEventListener('change', () => {
+    if (!df.value || !dt.value) return;
+    const a = df.value <= dt.value ? df.value : dt.value, b = df.value <= dt.value ? dt.value : df.value;
+    commit({ from: a, to: b > today() ? today() : b });
+  }));
+  if (n < 2) [f, t].forEach((el) => { el.disabled = true; });
+}
+/** Kind im Detail: was im Zeitraum geübt wurde (Kacheln, Balken pro Tag, Fehler) */
+function kidRangeHTML(o, R) {
+  if (!o.n) return `<div class="kd-range"><h3>${esc(ovRangeLabel(R))}</h3><p class="empty small">Im gewählten Zeitraum nicht geübt.</p></div>`;
+  const max = Math.max(1, ...o.per.map((x) => x.n));
+  const days = [];
+  for (let d = R.from; d <= R.to && days.length < 120; d = dayAdd(d, 1)) days.push(o.per.find((x) => x.d === d) || { d, n: 0, w: 0 });
+  return `<div class="kd-range"><h3>${esc(ovRangeLabel(R))}</h3>
+    <div class="stat-tiles range-tiles">
+      <div class="stat-tile"><b>${o.n}</b><small>Rechnungen gelöst</small></div>
+      <div class="stat-tile"><b>${pctTxt(o.acc)}</b><small>richtig</small></div>
+      <div class="stat-tile"><b>${o.avg ? (o.avg / 1000).toFixed(1).replace('.', ',') : '–'}<span class="of"> s</span></b><small>pro Rechnung</small></div>
+      <div class="stat-tile"><b>${durTxt(o.t)}</b><small>an ${o.days} ${o.days === 1 ? 'Tag' : 'Tagen'} geübt</small></div>
+    </div>
+    ${days.length > 1 ? `<div class="kd-days" role="img" aria-label="Gelöste Rechnungen pro Tag">${days.map((x, i) => `<i title="${esc(dayShort(x.d))}: ${x.n} gelöst${x.w ? `, ${x.w} falsch` : ''}"><b style="--f:${x.n ? Math.max(0.04, x.n / max) : 0}">${x.w ? `<em style="height:${(x.w / x.n) * 100}%"></em>` : ''}</b><small>${i % Math.ceil(days.length / 14) === 0 ? `${dayDate(x.d).getDate()}.${dayDate(x.d).getMonth() + 1}.` : ''}</small></i>`).join('')}</div>
+      <p class="muted small">Pro Tag gelöste Rechnungen, rot = falsch.</p>` : ''}
+    <h4>Fehler im Zeitraum</h4>
+    ${o.errs.length ? `<ul class="range-errs">${o.errs.slice(0, 10).map(([k, v]) => { const kk = taskKeyParts(k); return `<li><span class="hchip">${esc(keyLabel(k))} = ${kk.op === 'div' ? kk.a : kk.a * kk.b}</span><small>${v[1]}× falsch von ${v[0]}</small></li>`; }).join('')}</ul>`
+      : `<p class="empty small">${o.dn ? 'Keine Fehler – super!' : 'Für diese Tage sind keine Fehler gespeichert.'}</p>`}
+  </div>`;
+}
 function classOverviewHTML(c, kids) {
   const prog = klass.progress[c.id];
   const head = `<div class="stats-head"><h2>Übersicht</h2><div class="row"><button class="btn small ghost" data-action="stats-refresh">${icon('flip')} Aktualisieren</button></div></div>`;
@@ -1713,21 +1868,34 @@ function classOverviewHTML(c, kids) {
   if (!prog) return `<div class="panel">${head}<p class="muted"><span class="spinner"></span> Wird geladen …</p></div>`;
   const keys = classMulKeys(c);
   const total = keys.size;
+  const R = ovRange(); // gewählter Zeitraum (null = alles)
   const rows = kids.map((st) => {
     const p = prog[st.id]?.prog;
     const sum = p ? progSummary(p, keys) : null;
     const all = p ? progSummary(p) : null;
     const hard = p ? hardestKeys(p, 3) : [];
     const week = p ? Object.entries(p.days).filter(([d]) => Date.now() - Date.parse(d) < 7 * 864e5).reduce((s, [, n]) => s + n, 0) : 0;
-    return { st, p, sum, all, hard, week, at: prog[st.id]?.at || 0 };
+    return { st, p, sum, all, hard, week, rg: R ? rangeStats(p, R) : null, at: prog[st.id]?.at || 0 };
   });
-  const active = rows.filter((r) => r.week > 0).length;
+  const active = rows.filter((r) => (R ? r.rg.n : r.week) > 0).length;
   const sumN = rows.reduce((s, r) => s + (r.all?.n || 0), 0), sumW = rows.reduce((s, r) => s + (r.all?.w || 0), 0);
+  // im Zeitraum: Summen der Klasse; «richtig» nur aus Tagen mit Tagesprotokoll
+  const rgN = R ? rows.reduce((s, r) => s + r.rg.n, 0) : 0, rgDn = R ? rows.reduce((s, r) => s + r.rg.dn, 0) : 0;
+  const rgW = R ? rows.reduce((s, r) => s + r.rg.w, 0) : 0, rgT = R ? rows.reduce((s, r) => s + r.rg.t, 0) : 0;
+  const rgOld = R && rows.some((r) => r.rg.old);
+  const cells = (r) => (R
+    ? (r.rg.n ? `<td class="num">${r.rg.n}<small>an ${r.rg.days} ${r.rg.days === 1 ? 'Tag' : 'Tagen'}${r.rg.t ? ` · ${durTxt(r.rg.t)}` : ''}</small></td>
+        <td><span class="pill ${accClass(r.rg.acc)}">${pctTxt(r.rg.acc)}</span></td>
+        <td class="num">${r.rg.avg ? (r.rg.avg / 1000).toFixed(1).replace('.', ',') + ' s' : '–'}</td>
+        <td><span class="mini-bar" title="${r.sum.sure} von ${total} Rechnungen sitzen gut (Stand jetzt)"><i style="width:${(r.sum.sure / total) * 100}%"></i></span><small>${r.sum.sure}/${total}</small></td>
+        <td class="hard-chips">${r.rg.errs.length ? r.rg.errs.slice(0, 3).map(([k, v]) => `<span class="hchip" title="im Zeitraum ${v[1]}× falsch von ${v[0]}">${esc(keyLabel(k))}</span>`).join('') : `<small class="muted">${r.rg.dn ? 'keine Fehler' : '–'}</small>`}</td>`
+      : `<td colspan="5" class="muted small">${r.all?.n ? 'Im Zeitraum nicht geübt' : 'Noch nicht geübt'}</td>`)
+    : `<td class="num">${r.all.n}${r.week ? `<small>${r.week} diese Woche</small>` : ''}</td>`);
   const table = `<div class="stat-scroll"><table class="ov-table">
-    <thead><tr><th scope="col">Kind</th><th scope="col">Gelöst</th><th scope="col">Richtig</th><th scope="col">Zeit</th><th scope="col">Sitzen</th><th scope="col">Macht am meisten Mühe</th><th scope="col">Zuletzt</th><th scope="col"><span class="sr-only">Blatt</span></th></tr></thead>
+    <thead><tr><th scope="col">Kind</th><th scope="col">Gelöst</th><th scope="col">Richtig</th><th scope="col">Zeit</th><th scope="col">Sitzen${R ? ' <small>(jetzt)</small>' : ''}</th><th scope="col">${R ? 'Fehler im Zeitraum' : 'Macht am meisten Mühe'}</th><th scope="col">Zuletzt</th><th scope="col"><span class="sr-only">Blatt</span></th></tr></thead>
     <tbody>${rows.map((r) => `<tr class="${klass.kidDetail === r.st.id ? 'sel' : ''}">
       <th scope="row"><button class="link-btn kid-link" data-action="stats-kid" data-id="${r.st.id}">${kidWordImg(r.st.username, 'kid-mini')}${esc(kidName(r.st))}</button>${lockChipHTML(c.id, r)}</th>
-      ${r.all?.n ? `<td class="num">${r.all.n}${r.week ? `<small>${r.week} diese Woche</small>` : ''}</td>
+      ${R ? cells(r) : r.all?.n ? `${cells(r)}
         <td><span class="pill ${accClass(r.all.acc)}">${pctTxt(r.all.acc)}</span></td>
         <td class="num">${r.all.ms ? (r.all.ms / 1000).toFixed(1).replace('.', ',') + ' s' : '–'}</td>
         <td><span class="mini-bar" title="${r.sum.sure} von ${total} Rechnungen sitzen gut"><i style="width:${(r.sum.sure / total) * 100}%"></i></span><small>${r.sum.sure}/${total}</small></td>
@@ -1744,7 +1912,7 @@ function classOverviewHTML(c, kids) {
     detail = `<div class="panel kid-detail" id="kid-detail">
       <div class="stats-head"><h2>${kidWordImg(sel.st.username, 'kid-mini')} ${esc(kidName(sel.st))}</h2>
         <div class="row"><button class="btn small primary" data-action="sheet-kid" data-id="${sel.st.id}">${icon('print')} Übungsblatt</button><button class="icon-btn subtle" data-action="stats-kid" data-id="" aria-label="Schliessen">${icon('x')}</button></div></div>
-      ${sel.all?.n ? statTilesHTML(sel.sum, total) : '<p class="empty">Noch nicht geübt.</p>'}
+      ${sel.all?.n ? (R ? kidRangeHTML(sel.rg, R) + '<h3 class="kd-now">Seit Beginn</h3>' : '') + statTilesHTML(sel.sum, total) : '<p class="empty">Noch nicht geübt.</p>'}
       ${p.coins?.earned ? `<p class="small kd-coins">${COIN_SVG}<span><b>${p.coins.c}</b> ${p.coins.c === 1 ? 'Münze' : 'Münzen'} · ${p.coins.earned} verdient · ${p.coins.spent} für Spiele ausgegeben</span></p>` : ''}
       <div class="kd-lock">${(() => { const act = autoActiveOf(c, sel); return act ? `<p class="small"><span class="lock-chip auto">🔒 auto</span> Automatische Münzensperre: ${esc(autoActiveTxt(act))} ${autoUnlockBtn(sel.st.id)}</p>`
         : autoLockOf(p) ? `<p class="small muted">Letzte automatische Münzensperre: ${esc(autoLockTxt(p.lock))}</p>` : ''; })()}
@@ -1781,21 +1949,37 @@ function classOverviewHTML(c, kids) {
     return `<td><span class="tf lv-${lv}" title="${a} ${SIGN()} ${b} = ${a * b}${os.length ? `: ${hard} von ${kidsN} Kindern haben Mühe` : ': noch nicht geübt'}"><span>${a * b}</span>${weak ? `<em>${weak}</em>` : ''}</span></td>`;
   }).join('')}</tr>`).join('')}</tbody></table></div>`;
   const hardest = Object.entries(cell).filter(([, o]) => o.weak + o.shaky > 0).sort((x, y) => (y[1].weak * 2 + y[1].shaky) - (x[1].weak * 2 + x[1].shaky) || y[1].d / y[1].kids - x[1].d / x[1].kids).slice(0, 12);
+  // im Zeitraum: Rechnungen mit Fehlern – bei wie vielen Kindern, wie oft
+  const rgCell = {};
+  if (R) rows.forEach((r) => Object.entries(r.rg.x).forEach(([k, v]) => {
+    const o = rgCell[k] || (rgCell[k] = { kids: 0, errKids: 0, n: 0, w: 0 });
+    o.kids++; o.n += v[0]; o.w += v[1]; if (v[1]) o.errKids++;
+  }));
+  const rgHard = Object.entries(rgCell).filter(([, o]) => o.w > 0).sort((x, y) => y[1].errKids - x[1].errKids || y[1].w - x[1].w || y[1].w / y[1].n - x[1].w / x[1].n).slice(0, 12);
 
   const o = sheetOpts();
-  return `<div class="ov-sum">
+  return `${rangePanelHTML(rows, R)}
+    <div class="ov-sum ${R ? 'five' : ''}">
       <div class="stat-tile"><b>${kids.length}</b><small>Kinder</small></div>
-      <div class="stat-tile"><b>${active}</b><small>diese Woche aktiv</small></div>
-      <div class="stat-tile"><b>${sumN}</b><small>Rechnungen gelöst</small></div>
-      <div class="stat-tile"><b>${sumN ? Math.round(((sumN - sumW) / sumN) * 100) + ' %' : '–'}</b><small>richtig</small></div>
+      <div class="stat-tile"><b>${active}</b><small>${R ? 'im Zeitraum aktiv' : 'diese Woche aktiv'}</small></div>
+      <div class="stat-tile"><b>${R ? rgN : sumN}</b><small>Rechnungen gelöst</small></div>
+      <div class="stat-tile"><b>${R ? pctTxt(rgDn ? (rgDn - rgW) / rgDn : null) : sumN ? Math.round(((sumN - sumW) / sumN) * 100) + ' %' : '–'}</b><small>richtig</small></div>
+      ${R ? `<div class="stat-tile"><b>${durTxt(rgT)}</b><small>Übungszeit</small></div>` : ''}
     </div>
-    <div class="panel">${head}${table}<p class="muted small">Gelöst = alle Rechnungen in Übungen und Spielen. Sitzen = Malrechnungen aus den Reihen der Klasse, die mehrmals schnell und richtig gelöst wurden. Tippe auf ein Kind für Details.</p></div>
+    <div class="panel">${head}${table}<p class="muted small">${R ? `Zeitraum: ${esc(ovRangeLabel(R))}. Gelöst, Richtig, Zeit und Fehler zählen nur diese Tage; Sitzen zeigt den Stand jetzt.` : 'Gelöst = alle Rechnungen in Übungen und Spielen.'} Sitzen = Malrechnungen aus den Reihen der Klasse, die mehrmals schnell und richtig gelöst wurden. Tippe auf ein Kind für Details.</p>
+      ${rgOld ? '<p class="hint">Für einen Teil der Tage ist nur bekannt, wie viele Rechnungen gelöst wurden (Teilmal zählt Richtig, Tempo, Übungszeit und Fehler pro Tag erst seit dem 15.12.2026). Diese Werte stammen nur aus den Tagen danach.</p>' : ''}</div>
     ${detail}
     ${coinLockPanelHTML(c, rows)}
     <div class="ov-grid">
-      <div class="panel"><h2>Die Klasse auf einen Blick</h2><p class="hint">Je röter, desto mehr Mühe hat die Klasse. Die kleine Zahl = so viele Kinder haben mit dieser Rechnung gerade viel Mühe.</p>${heat}${legendHTML()}</div>
-      <div class="panel"><h2>Schwierigste Rechnungen der Klasse</h2>
-        ${hardest.length ? `<ol class="diff-list">${hardest.map(([k, x]) => {
+      <div class="panel"><h2>Die Klasse auf einen Blick${R ? ' <small class="muted">(Stand jetzt)</small>' : ''}</h2><p class="hint">Je röter, desto mehr Mühe hat die Klasse. Die kleine Zahl = so viele Kinder haben mit dieser Rechnung gerade viel Mühe.</p>${heat}${legendHTML()}</div>
+      <div class="panel"><h2>Schwierigste Rechnungen der Klasse${R ? ' <small class="muted">im Zeitraum</small>' : ''}</h2>
+        ${R ? (rgHard.length ? `<ol class="diff-list">${rgHard.map(([k, x]) => {
+          const kk = taskKeyParts(k);
+          return `<li class="diff-row"><span class="diff-word"><strong>${esc(keyLabel(k))} = ${kk.op === 'div' ? kk.a : kk.a * kk.b}</strong> <small class="muted">${x.w}× falsch von ${x.n}</small></span>
+            <span class="diff-bar" aria-hidden="true"><i style="width:${(x.errKids / Math.max(1, kids.length)) * 100}%"></i></span>
+            <span class="diff-num"><b>${x.errKids}</b> von ${x.kids} ${x.kids === 1 ? 'Kind' : 'Kindern'}</span></li>`;
+        }).join('')}</ol>` : `<p class="empty">${rgN ? 'Im Zeitraum keine Fehler gespeichert.' : 'Im Zeitraum wurde nicht geübt.'}</p>`)
+        : hardest.length ? `<ol class="diff-list">${hardest.map(([k, x]) => {
           const errs = Object.entries(x.errs).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([v]) => v);
           const kk = taskKeyParts(k);
           return `<li class="diff-row"><span class="diff-word"><strong>${esc(keyLabel(k))} = ${kk.a * kk.b}</strong>${errs.length ? ` <small class="muted">oft: ${errs.join(', ')}</small>` : ''}</span>
@@ -1856,6 +2040,7 @@ async function loadClassBoard(c) {
   }
 }
 function bindOverview(c) {
+  bindRangePanel();
   bindClassBoard(c);
   bindSheetOpts(() => { if (klass.sheetKid) previewKidSheet(klass.sheetKid, false); });
   const sel = klass.kidDetail;
@@ -1942,6 +2127,7 @@ const classActions = {
   'kid-delete-no': () => { klass.confirm = ''; render(); },
   'kid-delete-yes': (el) => kidDelete(el.dataset.id, el.dataset.where || ''),
   'cards-pdf': () => downloadCardsPDF(),
+  'ov-range': (el) => { ovRangeSet({ preset: el.dataset.r }); render(); },
   'stats-refresh': () => { klass.progress[ui.classId] = null; render(); refreshStats(); },
   'coin-lock': (el) => setCoinLock(el.dataset.form ? $('#lock-kid')?.value : el.dataset.id, true, el.dataset.form ? $('#lock-dur')?.value : el.dataset.dur),
   'coin-unlock': (el) => setCoinLock(el.dataset.id, false),

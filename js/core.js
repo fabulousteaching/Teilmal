@@ -35,7 +35,10 @@ function weightedPick(arr, weight) {
   for (let i = 0; i < arr.length; i++) { r -= ws[i]; if (r <= 0) return arr[i]; }
   return arr[arr.length - 1];
 }
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const dayKeyOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const today = () => dayKeyOf(new Date());
+/** Tag (JJJJ-MM-TT) plus n Tage */
+const dayAdd = (key, n) => { const [y, m, d] = key.split('-').map(Number); return dayKeyOf(new Date(y, m - 1, d + n)); };
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -59,7 +62,9 @@ const DEFAULT_SETTINGS = {
   autoRows: false,       // Reihen wurden nach dem Lernstand ausgewählt (beim Anmelden eines Kindes)
   rowsPick: false,       // erstes Anmelden: noch keine Reihe ausgewählt, das Kind wählt zuerst
 };
-const emptyProg = () => ({ v: 1, q: 0, f: {}, days: {}, best: {}, base: {}, ra: [], time: 0, at: 0, coins: { c: 0, p: 0, earned: 0, spent: 0 } });
+const DL_KEEP = 100;          // Tagesprotokoll: so viele Tage zurück (für den Zeitraum in der Übersicht der Lehrperson)
+const DL_MAX_BYTES = 90000;   // … und höchstens so gross
+const emptyProg = () => ({ v: 1, q: 0, f: {}, days: {}, best: {}, base: {}, dl: {}, ra: [], time: 0, at: 0, coins: { c: 0, p: 0, earned: 0, spent: 0 } });
 let db = { settings: structuredClone(DEFAULT_SETTINGS), prog: emptyProg() };
 
 function cleanProg(p) {
@@ -91,6 +96,19 @@ function cleanProg(p) {
   }
   if (Array.isArray(p.ra)) out.ra = p.ra.filter((x) => x && Number.isFinite(+x.t) && Array.isArray(x.r)).slice(-40)
     .map((x) => ({ t: +x.t, r: x.r.map(Number).filter((r) => EASY.includes(r)).slice(0, 6) }));
+  // Tagesprotokoll (dl) für die Übersicht der Lehrperson: die letzten DL_KEEP Tage
+  if (p.dl && typeof p.dl === 'object') {
+    const from = dayAdd(today(), -(DL_KEEP - 1)), int = (x) => (Number.isFinite(+x) && +x > 0 ? Math.round(+x) : 0);
+    Object.keys(p.dl).filter((d) => /^\d{4}-\d\d-\d\d$/.test(d) && d >= from).sort().slice(-DL_KEEP).forEach((d) => {
+      const e = p.dl[d];
+      if (!e || typeof e !== 'object' || !(+e.n > 0)) return;
+      const x = {};
+      if (e.x && typeof e.x === 'object') Object.entries(e.x).slice(0, 900).forEach(([k, v]) => { if (/^\d{1,3}[x:]\d{1,2}$/.test(k) && Array.isArray(v) && int(v[0])) x[k] = [int(v[0]), Math.min(int(v[0]), int(v[1]))]; });
+      out.dl[d] = { n: int(e.n), w: Math.min(int(e.n), int(e.w)), ms: int(e.ms), mn: int(e.mn), t: int(e.t), x };
+    });
+    // sehr viel geübt: älteste Tage weglassen, damit der Übungsstand nicht zu gross wird
+    for (let ks = Object.keys(out.dl).sort(); ks.length > 7 && JSON.stringify(out.dl).length > DL_MAX_BYTES;) delete out.dl[ks.shift()];
+  }
   // übliches Tempo des Kindes je Übung bzw. Spiel (für «dauert länger als sonst»)
   if (p.base && typeof p.base === 'object') Object.entries(p.base).slice(0, 80).forEach(([k, v]) => {
     if (/^[a-z]{1,4}:?[a-z0-9-]{0,24}$/.test(k) && v && Number.isFinite(+v.ms) && +v.ms > 0) out.base[k] = { ms: Math.round(clamp(+v.ms, 300, 30000)), n: Math.max(0, Math.floor(+v.n || 0)) };
@@ -468,6 +486,15 @@ function recordAnswer(task, given, ms, prog = db.prog, kind = null) {
   const d = today();
   prog.days[d] = (prog.days[d] || 0) + 1;
   prog.time += timed ? Math.min(msC, 20000) : 3000;
+  // Tagesprotokoll für die Übersicht der Lehrperson (Zeitraum wählen): Anzahl, Fehler, Tempo (richtige Antworten mit Zeit),
+  // Übungszeit und pro Rechnung [Anzahl, Fehler]
+  const dl = prog.dl || (prog.dl = {});
+  const e = dl[d] || (dl[d] = { n: 0, w: 0, ms: 0, mn: 0, t: 0, x: {} });
+  e.n++; if (!ok) e.w++;
+  if (ok && timed) { e.ms += Math.round(msC); e.mn++; }
+  e.t += timed ? Math.round(Math.min(msC, 20000)) : 3000;
+  const ex1 = e.x[task.key] || (e.x[task.key] = [0, 0]);
+  ex1[0]++; if (!ok) ex1[1]++;
   prog.at = Date.now();
   saveDB();
   return ok;
