@@ -454,6 +454,11 @@ async function loadClasses() {
       klass.students = {};
       (st.data || []).forEach((s) => { (klass.students[s.class_id] = klass.students[s.class_id] || []).push(s); });
       await loadVokaboom();
+      // Rechte in Klassen, die andere mit mir teilen (fehlt die SQL-Funktion noch: Standard-Rechte)
+      klass.perms = {};
+      if (klass.list.some((x) => !classMine(x))) {
+        try { const { data } = await c.rpc('einmaleins_my_perms'); if (data && typeof data === 'object' && !Array.isArray(data)) klass.perms = data; } catch { /* altes SQL */ }
+      }
       klass.team = {};
       klass.loaded = true; klass.error = '';
     } catch (e) { klass.error = cloudErrorText(e); } finally { klass.loading = null; }
@@ -463,7 +468,7 @@ async function loadClasses() {
 /** Verbundene Klassen: Kinder, die inzwischen in Vokaboom dazugekommen sind, automatisch holen */
 async function autoSyncVokaboom() {
   if (klass.noLink || !klass.vb) return;
-  const todo = klass.list.filter((c) => c.vokaboom_class && vbPending(c).length);
+  const todo = klass.list.filter((c) => c.vokaboom_class && classMine(c) && vbPending(c).length);
   if (!todo.length) return;
   let added = 0;
   for (const c of todo) {
@@ -616,6 +621,7 @@ const coinLockUntilText = (until) => {
 };
 function classErrorText(e) {
   const msg = String(e?.message || e || '');
+  if (/not_allowed/.test(msg)) return PERM_ONLY;
   if (/class_full/.test(msg)) return 'In einer Klasse haben höchstens 60 Kinder Platz.';
   if (/no_vokaboom/.test(msg)) return 'In diesem Supabase-Projekt gibt es keine Vokaboom-Klassen.';
   if (/einmaleins_import_vokaboom/.test(msg)) return 'Für die Übernahme aus Vokaboom bitte supabase/einmaleins.sql in Supabase nochmals ganz ausführen.';
@@ -625,11 +631,53 @@ function classErrorText(e) {
 /* =========================================================
    Klasse mit weiteren Lehrpersonen teilen
    Wem die Klasse gehört, lädt per E-Mail-Adresse ein (Einladungslink, 30 Tage gültig, nur für genau dieses Konto).
-   Eingeladene dürfen alles ausser: Klasse löschen, einladen, entfernen. (SQL: supabase/einmaleins.sql)
+   Eingeladene dürfen nie: Klasse löschen, einladen, entfernen. Den Rest legt die Hauptlehrperson bei «Rechte» fest. (SQL: supabase/einmaleins.sql)
    ========================================================= */
 const classMine = (c) => !c.teacher_id || c.teacher_id === cloud.uid;
 // dieses Tool, das andere Tool, und: Gibt es zu dieser Klasse eine verbundene Klasse im anderen Tool?
 const TEAM = { rpc: 'einmaleins', me: 'Teilmal', other: 'Vokaboom', linked: (c) => !!c.vokaboom_class };
+/* ---------- Rechte der weiteren Lehrpersonen (SQL: perms in einmaleins_class_teachers, Teilmal und Vokaboom gleich) ----------
+   Die Hauptlehrperson (ihr gehört die Klasse) darf immer alles. Ohne Eintrag: alles ausser Kinder löschen. */
+const PERMS = [ // [Schlüssel, Titel, Erklärung, kurz]
+  ['kids', 'Kinder hinzufügen', 'Neue Kinder in die Klasse aufnehmen.', 'Kinder hinzufügen'],
+  ['del', 'Kinder löschen', 'Ein Kind samt Login und Übungsstand löschen.', 'Kinder löschen'],
+  ['logins', 'Login-Kärtchen', 'Neue Bilder und Passwörter für Kinder, Klassenpasswort.', 'Login-Kärtchen ändern'],
+  ['settings', 'Reihen, Spielsperren und Einstellungen', 'Reihen und Aufgabenarten, Spiele sperren, Münzensperren aufheben, Klasse umbenennen.', 'Einstellungen ändern'],
+];
+const PERM_ONLY = 'Das darf in dieser Klasse nur die Hauptlehrperson.';
+const permOn = (p, k) => (typeof p?.[k] === 'boolean' ? p[k] : k !== 'del');
+const permsMissing = (p) => PERMS.filter(([k]) => !permOn(p, k)).map((x) => x[3]);
+/** Darf ich das in dieser Klasse? */
+function classMay(c, perm) { return !c || classMine(c) || permOn(klass.perms?.[c.id], perm); }
+const permLockNote = (txt = 'Ändern darf hier nur die Hauptlehrperson.') => `<p class="perm-note">🔒 ${txt}</p>`;
+/** Fenster: Rechte einer weiteren Lehrperson (nur die Hauptlehrperson) */
+function openTeamPerms(cid, tid) {
+  const c = klass.list.find((x) => x.id === cid), x = (klass.team[cid]?.teachers || []).find((y) => y.id === tid);
+  if (!c || !x) return;
+  openModal(`<header class="modal-head"><h2>Rechte</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="Schließen">${icon('x')}</button></header>
+    <form id="perm-form" class="modal-body" autocomplete="off">
+      <p>Was darf <strong>${esc(x.email || '–')}</strong> in der Klasse <strong>${esc(c.name)}</strong>?</p>
+      <div class="perm-list">${PERMS.map(([k, t, h]) => `<label class="switch big"><input type="checkbox" data-perm="${k}" ${permOn(x.perms, k) ? 'checked' : ''}><span>${t}<small>${h}</small></span></label>`).join('')}</div>
+      <p class="small muted">Die Übersicht sehen alle Lehrpersonen der Klasse. Die Klasse löschen und Lehrpersonen einladen oder entfernen kannst nur du.${TEAM.linked(c) ? ` Die Rechte gelten auch in ${TEAM.other}, wenn sie die Klasse dort mitbetreut.` : ''}</p>
+      <p class="form-error" id="perm-error" role="alert"></p>
+      <div class="row end"><button type="button" class="btn ghost" data-action="close-modal">Abbrechen</button><button class="btn primary" type="submit">Speichern</button></div>
+    </form>`, { label: 'Rechte', cls: 'team-modal' });
+  const f = $('#perm-form');
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('[type="submit"]'), err = $('#perm-error');
+    const perms = Object.fromEntries($$('#perm-form [data-perm]').map((cb) => [cb.dataset.perm, cb.checked]));
+    btn.disabled = true; err.textContent = '';
+    try {
+      const cl = await cloudClient();
+      const { data, error } = await cl.rpc(`${TEAM.rpc}_team_perms`, { p_class: cid, p_teacher: tid, p_perms: perms });
+      if (error) throw error;
+      x.perms = data && typeof data === 'object' ? data : perms;
+      closeModal(true); render();
+      toast('Rechte gespeichert.');
+    } catch (ex) { err.textContent = teamErrorText(ex); btn.disabled = false; }
+  });
+}
 const INVITE_KEY = 'teilmal.invite';
 const inviteUrl = (tok) => `${siteUrl()}#invite=${tok}`;
 function teamErrorText(e) {
@@ -642,8 +690,8 @@ function teamErrorText(e) {
   if (/invite_used/.test(m)) return 'Diese Einladung wurde schon benutzt.';
   if (/invite_expired/.test(m)) return 'Diese Einladung ist abgelaufen. Bitte lass dich neu einladen.';
   if (/invite_unknown/.test(m)) return 'Diese Einladung gibt es nicht mehr.';
-  if (/not_allowed/.test(m)) return 'Das darf nur die Lehrperson, der die Klasse gehört.';
-  if (/_(invite_|class_team|team_remove)|could not find|PGRST202/i.test(`${m} ${e?.code || ''}`)) return 'Dafür zuerst das SQL-Skript dieses Tools in Supabase nochmals ausführen.';
+  if (/not_allowed/.test(m)) return 'Das darf nur die Hauptlehrperson dieser Klasse.';
+  if (/_(invite_|class_team|team_remove|team_perms)|could not find|PGRST202/i.test(`${m} ${e?.code || ''}`)) return 'Dafür zuerst das SQL-Skript dieses Tools in Supabase nochmals ausführen.';
   return typeof classErrorText === 'function' ? classErrorText(e) : cloudErrorText(e);
 }
 async function loadTeam(cid, force = false) {
@@ -665,17 +713,19 @@ function classTeamHTML(c) {
   if (!t || t === 'loading') body = '<p class="muted small"><span class="spinner"></span> Wird geladen …</p>';
   else if (t.error) body = `<p class="muted small">${esc(t.error)}</p>`;
   else {
-    const row = (email, tag, btn = '') => `<li class="team-row"><span class="team-who">${icon('user')}<span>${esc(email || '–')}</span>${tag ? `<span class="pill">${tag}</span>` : ''}</span>${btn}</li>`;
+    const row = (email, tag, btn = '', sub = '') => `<li class="team-row"><span class="team-who">${icon('user')}<span>${esc(email || '–')}</span>${tag ? `<span class="pill">${tag}</span>` : ''}${sub ? `<small class="team-perms">${esc(sub)}</small>` : ''}</span>${btn}</li>`;
+    const permTxt = (x) => (!mine || !('perms' in x) ? '' : permsMissing(x.perms).length ? `Darf alles ausser: ${permsMissing(x.perms).join(', ')}` : 'Darf alles');
     body = `<ul class="team-list">
-      ${row(t.owner?.email, t.owner?.me ? 'du · Klasse gehört dir' : 'Klasse gehört ihr/ihm')}
-      ${(t.teachers || []).map((x) => row(x.email, x.me ? 'du' : '', mine ? `<button class="btn small ghost" data-action="team-remove" data-id="${x.id}" data-cls="${c.id}">Entfernen</button>` : x.me ? `<button class="btn small ghost" data-action="team-leave" data-id="${x.id}" data-cls="${c.id}">Klasse verlassen</button>` : '')).join('')}
+      ${row(t.owner?.email, t.owner?.me ? 'du · Hauptlehrperson' : 'Hauptlehrperson')}
+      ${(t.teachers || []).map((x) => row(x.email, x.me ? 'du' : '', mine ? `<span class="row">${'perms' in x ? `<button class="btn small secondary" data-action="team-perms" data-id="${x.id}" data-cls="${c.id}">${icon('sliders')} Rechte</button>` : ''}<button class="btn small ghost" data-action="team-remove" data-id="${x.id}" data-cls="${c.id}">Entfernen</button></span>` : x.me ? `<button class="btn small ghost" data-action="team-leave" data-id="${x.id}" data-cls="${c.id}">Klasse verlassen</button>` : '', permTxt(x))).join('')}
       ${(t.invites || []).map((x) => `<li class="team-row pending"><span class="team-who">${icon('mail')}<span>${esc(x.email)}</span><span class="pill">eingeladen – noch nicht angenommen</span></span>
         <span class="row"><button class="btn small secondary" data-action="team-invite-resend" data-email="${esc(x.email)}" data-token="${esc(x.token)}" data-cls="${c.id}">Nochmals senden</button><button class="btn small ghost" data-action="team-invite-del" data-token="${esc(x.token)}" data-cls="${c.id}">Zurückziehen</button></span></li>`).join('')}
     </ul>`;
   }
   return `<div class="panel team-panel">
     <div class="stats-head"><h2>Lehrpersonen dieser Klasse</h2>${mine ? `<button class="btn small primary" data-action="team-invite" data-cls="${c.id}">${icon('plus')} Lehrperson einladen</button>` : ''}</div>
-    <p class="hint">${mine ? 'Eingeladene Lehrpersonen sehen die Übersicht und können Kinder, Reihen und Spielsperren verwalten. Löschen und einladen kannst nur du.' : 'Diese Klasse wurde mit dir geteilt. Du kannst alles verwalten ausser die Klasse löschen und weitere Lehrpersonen einladen.'}</p>
+    <p class="hint">${mine ? 'Eingeladene Lehrpersonen sehen die Übersicht. Was sie ändern dürfen, legst du bei «Rechte» fest – Kinder löschen kannst zuerst nur du. Die Klasse löschen und einladen kannst immer nur du.'
+      : `Diese Klasse wurde mit dir geteilt. Nur die Hauptlehrperson kann: ${['die Klasse löschen', 'Lehrpersonen einladen', ...permsMissing(klass.perms?.[c.id])].join(', ')}.`}</p>
     ${body}
   </div>`;
 }
@@ -688,7 +738,7 @@ function openTeamInvite(cid) {
       <label class="field" for="team-email"><span class="label">E-Mail-Adresse der Lehrperson</span>
         <input id="team-email" type="email" inputmode="email" required placeholder="vorname.name@schule.ch"></label>
       ${typeof toolBoth === 'function' && toolBoth() && TEAM.linked(c) ? `<label class="switch big"><input type="checkbox" id="team-both"><span>Auch in ${TEAM.other} einladen<small>Die Klasse ist mit ${TEAM.other} verbunden. Angehakt betreut die Lehrperson sie in beiden Tools mit, sonst nur in ${TEAM.me}.</small></span></label>` : ''}
-      <p class="small muted">${TEAM.me} schickt ihr eine E-Mail mit einem Einladungslink. Hat sie noch kein Konto, kann sie mit genau dieser Adresse eines erstellen.</p>
+      <p class="small muted">${TEAM.me} schickt ihr eine E-Mail mit einem Einladungslink. Hat sie noch kein Konto, kann sie mit genau dieser Adresse eines erstellen. Sie darf danach alles ausser Kinder löschen – das änderst du später bei «Rechte».</p>
       <p class="form-error" id="team-error" role="alert"></p>
       <div class="row end"><button type="button" class="btn ghost" data-action="close-modal">Abbrechen</button><button class="btn primary" type="submit">${icon('mail')} Einladung senden</button></div>
     </form>`, { label: 'Lehrperson einladen', cls: 'team-modal' });
@@ -942,11 +992,11 @@ function renderClass() {
   if (!klass.loaded) { v.innerHTML = '<p class="muted"><span class="spinner"></span> Wird geladen …</p>'; loadClasses().then(() => { if (ui.view === 'class') render(); autoSyncVokaboom(); }); return; }
   if (!c) { ui.view = 'classes'; render(); return; }
   const kids = studentsOf(c.id);
-  const body = klass.tab === 'kids' ? classKidsHTML(c, kids) + classTeamHTML(c) : klass.tab === 'settings' ? classSettingsHTML(c) + classLockNoteHTML(c) : klass.tab === 'cards' ? classCardsHTML(c, kids) : classOverviewHTML(c, kids);
+  const body = klass.tab === 'kids' ? classKidsHTML(c, kids) + classTeamHTML(c) : klass.tab === 'settings' ? (classMay(c, 'settings') ? classSettingsHTML(c) + classLockNoteHTML(c) : `${permLockNote()}<fieldset class="perm-lock" disabled>${classSettingsHTML(c)}${classLockNoteHTML(c)}</fieldset>`) : klass.tab === 'cards' ? classCardsHTML(c, kids) : classOverviewHTML(c, kids);
   v.innerHTML = `<section class="class-view">
     <div class="mode-bar class-bar">
       <h1 class="mode-title">${esc(c.name)}</h1>
-      <button class="btn ghost small" data-action="class-rename">${icon('edit')} Umbenennen</button>
+      ${classMay(c, 'settings') ? `<button class="btn ghost small" data-action="class-rename">${icon('edit')} Umbenennen</button>` : ''}
     </div>
     <div class="seg class-tabs" role="tablist" aria-label="Bereiche der Klasse">
       ${CLASS_TABS.map(([k, ic, t]) => `<button class="seg-btn" role="tab" data-action="class-tab" data-tab="${k}" aria-selected="${klass.tab === k}" aria-pressed="${klass.tab === k}">${icon(ic)}<span>${t}</span></button>`).join('')}
@@ -960,6 +1010,7 @@ function renderClass() {
 
 /* ---------- Kinder ---------- */
 function classKidsHTML(c, kids) {
+  const mayAdd = classMay(c, 'kids'), mayPics = classMay(c, 'logins'), mayDel = classMay(c, 'del');
   const rows = kids.map((s) => {
     if (klass.confirm === s.id) {
       const linked = s.vokaboom_id && klass.vb?.byId.get(s.vokaboom_id);
@@ -976,13 +1027,13 @@ function classKidsHTML(c, kids) {
         : kidSecretOf(s) === 'class' ? '<span class="kid-pw-text muted" title="Klassenpasswort">Klassenpasswort</span>'
           : `<span class="kid-pw" aria-label="Bilder-Passwort">${picsList(s.pics).map((i) => `<span>${kidPwImg(i)}</span>`).join('')}</span>`}
       <span class="kid-actions">
-        <button class="icon-btn subtle" data-action="kid-newpics" data-id="${s.id}" title="Neues Passwort (neue Bilder)" aria-label="Neues Passwort für ${esc(kidName(s))}">${icon('shuffle')}</button>
-        <button class="icon-btn subtle" data-action="kid-delete" data-id="${s.id}" title="Löschen" aria-label="${esc(kidName(s))} löschen">${icon('trash')}</button>
+        ${mayPics ? `<button class="icon-btn subtle" data-action="kid-newpics" data-id="${s.id}" title="Neues Passwort (neue Bilder)" aria-label="Neues Passwort für ${esc(kidName(s))}">${icon('shuffle')}</button>` : ''}
+        ${mayDel ? `<button class="icon-btn subtle" data-action="kid-delete" data-id="${s.id}" title="Löschen" aria-label="${esc(kidName(s))} löschen">${icon('trash')}</button>` : ''}
       </span>
     </li>`;
   }).join('');
-  return `<div class="class-grid">
-    <div class="panel">
+  return `<div class="class-grid${mayAdd ? '' : ' single'}">
+    ${mayAdd ? `<div class="panel">
       <h2>Kind hinzufügen</h2>
       <form id="add-kid-form" class="add-kid" autocomplete="off">
         <label class="field" for="kid-first"><span class="label">Vorname</span><input id="kid-first" type="text" maxlength="40" autocomplete="off" placeholder="Lena"></label>
@@ -998,12 +1049,12 @@ function classKidsHTML(c, kids) {
         <button class="btn secondary" type="button" data-action="kid-import">${icon('plus')} Alle hinzufügen</button>
       </details>
       ${vbKidsBoxHTML(c)}
-    </div>
+    </div>` : ''}
     <div class="panel">
       <h2>${kids.length} ${kids.length === 1 ? 'Kind' : 'Kinder'}</h2>
       ${kids.length ? `<ul class="kid-list">${rows}</ul>
         <div class="row"><button class="btn primary" data-action="class-tab" data-tab="cards">${icon('image')} Login-Kärtchen ansehen</button></div>`
-        : '<p class="empty">Noch keine Kinder. Trag links die Namen ein.</p>'}
+        : `<p class="empty">Noch keine Kinder.${mayAdd ? ' Trag links die Namen ein.' : ''}</p>`}
     </div>
   </div>`;
 }
@@ -1055,6 +1106,8 @@ function vbKidsBoxHTML(c) {
   if (!klass.vb) return '';
   if (klass.noLink) return '<div class="vb-import"><p class="hint">Mit Vokaboom verbinden (gleiche Kärtchen): bitte zuerst <code>supabase/einmaleins.sql</code> in Supabase nochmals ganz ausführen.</p></div>';
   const v = c.vokaboom_class && vbClassById(c.vokaboom_class);
+  if (v && !classMine(c)) return `<div class="vb-import"><p class="small"><span class="vb-tag">Vokaboom</span> Verbunden mit „${esc(v.name)}“: Jedes Kind hat in beiden Tools dasselbe Kärtchen.</p></div>`;
+  if (!classMine(c)) return '';
   if (v) {
     const n = vbPending(c).length, skipped = (c.settings.vbSkip || []).filter((id) => klass.vb.byId.has(id)).length;
     return `<div class="vb-import"><p class="small"><span class="vb-tag">Vokaboom</span> Verbunden mit „${esc(v.name)}“: Jedes Kind hat in beiden Tools dasselbe Kärtchen. Neue Kinder kommen automatisch auf beide Seiten.</p>
@@ -1184,9 +1237,11 @@ function classLockHTML(c, { inMenu = false } = {}) {
   const seg = (attrs, mode) => `<div class="seg small" role="group">${[['none', 'Frei'], ['all', '🔒 Alle Spiele'], ['some', 'Einzelne Spiele']].map(([v, t]) => `<button type="button" class="seg-btn" ${attrs} data-v="${v}" aria-pressed="${mode === v}">${t}</button>`).join('')}</div>`;
   const nKids = kids.filter((k) => lockMode(kl[k.username]) !== 'none').length;
   const classTxt = cm === 'all' ? 'Alle Spiele sind für die ganze Klasse gesperrt. Üben geht weiter.' : cm === 'some' ? `${(cl.g || []).length} ${(cl.g || []).length === 1 ? 'Spiel ist' : 'Spiele sind'} für die ganze Klasse gesperrt.` : 'Alle Spiele sind frei.';
+  const may = classMay(c, 'settings');
   return `<div class="${inMenu ? 'menu-group' : 'panel'} gl-panel">
-    <h${inMenu ? 3 : 2}>🎮 Spiele sperren${inMenu ? '' : ''}</h${inMenu ? 3 : 2}>
+    <h${inMenu ? 3 : 2}>🎮 Spiele sperren</h${inMenu ? 3 : 2}>
     <p class="hint">Gilt sofort beim nächsten Laden der Kinder. Üben geht immer weiter.</p>
+    ${may ? '' : permLockNote()}<fieldset class="perm-lock" ${may ? '' : 'disabled'}>
     <div class="field"><span class="label">Ganze Klasse</span>${seg(`data-action="glock-class" data-cls="${c.id}"`, cm)}
       <small class="muted">${classTxt}</small>
       ${cm === 'some' ? lockGamesHTML(cl, `data-action="glock-class-game" data-cls="${c.id}"`) : ''}</div>
@@ -1198,7 +1253,7 @@ function classLockHTML(c, { inMenu = false } = {}) {
           ${seg(`data-action="glock-kid" data-cls="${c.id}" data-kid="${esc(k.username)}"`, m)}
           ${m === 'some' ? lockGamesHTML(l, `data-action="glock-kid-game" data-cls="${c.id}" data-kid="${esc(k.username)}"`) : ''}</li>`;
       }).join('')}</ul>
-      <p class="small muted">Die Sperre eines Kindes kommt zur Klassen-Sperre dazu.</p></details>` : ''}
+      <p class="small muted">Die Sperre eines Kindes kommt zur Klassen-Sperre dazu.</p></details>` : ''}</fieldset>
   </div>`;
 }
 /** In der Klasse: kurzer Stand und Knopf zu Menü → Spieleinstellungen */
@@ -1639,6 +1694,7 @@ function autoActiveOf(c, r) {
 function autoUnlock(sid) {
   const c = currentClass(), st = studentsOf(c?.id).find((x) => x.id === sid);
   if (!c || !st) return;
+  if (!classMay(c, 'settings')) { toast(PERM_ONLY, 'bad'); return; }
   c.settings = c.settings || {};
   c.settings.autoFree = { ...(c.settings.autoFree || {}), [st.username]: Date.now() };
   saveClassSettingsSoon(c, true);
@@ -2092,6 +2148,7 @@ const classActions = {
   'team-invite-resend': (el) => teamInviteResend(el),
   'team-invite-del': (el) => teamInviteDelete(el.dataset.cls, el.dataset.token),
   'team-remove': (el) => teamRemove(el.dataset.cls, el.dataset.id),
+  'team-perms': (el) => openTeamPerms(el.dataset.cls, el.dataset.id),
   'team-leave': (el) => teamRemove(el.dataset.cls, el.dataset.id, true),
   'team-copy': (el) => teamCopy(el.dataset.url),
   'invite-forget': () => { try { localStorage.removeItem(INVITE_KEY); } catch { /* */ } closeModal(true); },

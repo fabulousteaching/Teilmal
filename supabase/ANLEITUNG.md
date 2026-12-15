@@ -59,6 +59,12 @@ Teilmal kann Einladungen an Lehrpersonen **direkt per E-Mail verschicken** – m
 
 Solange das nicht eingerichtet ist, öffnet sich wie bisher das eigene Mailprogramm mit fertigem Text, oder man kopiert den Link.
 
+## Weitere Lehrpersonen und ihre Rechte
+
+Wem die Klasse gehört (die **Hauptlehrperson**), kann unter **Klasse → Kinder → Lehrpersonen dieser Klasse** weitere Lehrpersonen einladen. Alle sehen die Übersicht. Was eine eingeladene Lehrperson ändern darf, legt die Hauptlehrperson beim Knopf **Rechte** fest: **Kinder hinzufügen**, **Kinder löschen** (zuerst aus – am Anfang darf das nur die Hauptlehrperson), **Login-Kärtchen** (neue Bilder und Passwörter, Klassenpasswort) und **Reihen, Spielsperren und Einstellungen** (auch Münzensperren aufheben und Klasse umbenennen). Die Klasse löschen, Lehrpersonen einladen oder entfernen und die Klasse mit Vokaboom abgleichen kann immer nur die Hauptlehrperson. Ist die Klasse mit Vokaboom verbunden, gelten die Rechte in beiden Tools gleich. Supabase prüft die Rechte selbst.
+
+Dafür `supabase/einmaleins.sql` nochmals ganz ausführen (und in Vokaboom `vokabelwelt.sql`). Danach dürfen schon eingeladene Lehrpersonen keine Kinder mehr löschen, bis die Hauptlehrperson es ihnen bei **Rechte** wieder erlaubt.
+
 ## Was gespeichert wird
 
 - Von Lehrpersonen: die E-Mail-Adresse (für die Anmeldung), die Klassen mit ihren Einstellungen.

@@ -112,13 +112,14 @@ function menuSectionHTML(sec) {
       const list = klass.list || [];
       return `${list.length ? `<div class="cls-list">${list.map((c) => {
           const nKids = studentsOf(c.id).length;
+          const lock = classMay(c, 'settings') ? '' : `disabled title="${PERM_ONLY}"`;
           return `<article class="cls-card">
-            <header><h3>${esc(c.name)}</h3><small>${nKids} ${nKids === 1 ? 'Kind' : 'Kinder'} · ${esc(classReihenText(c))}${c.vokaboom_class && vbClassById(c.vokaboom_class) ? ` · mit Vokaboom verbunden` : ''}</small></header>
+            <header><h3><button type="button" class="cls-name" data-action="menu-class" data-id="${c.id}" title="Klasse öffnen">${esc(c.name)}<span aria-hidden="true">›</span></button></h3><small>${nKids} ${nKids === 1 ? 'Kind' : 'Kinder'} · ${esc(classReihenText(c))}${c.vokaboom_class && vbClassById(c.vokaboom_class) ? ` · mit Vokaboom verbunden` : ''}</small></header>
             <div class="cls-links">${CLASS_TABS.map(([tab, ic, name]) => `<button type="button" class="cls-link" data-action="menu-class" data-id="${c.id}" data-tab="${tab}">${icon(ic)}<span>${name}</span></button>`).join('')}</div>
             <div class="cls-review"><span class="small">🔢 Rechnen:</span>
               <div class="seg small" role="group" aria-label="Einmaleins in ${esc(c.name)}">
-                <button type="button" class="seg-btn" data-action="menu-class-size" data-id="${c.id}" data-big="false" aria-pressed="${!c.settings.big}">Kleines 1×1</button>
-                <button type="button" class="seg-btn" data-action="menu-class-size" data-id="${c.id}" data-big="true" aria-pressed="${!!c.settings.big}">Grosses 1×1</button>
+                <button type="button" class="seg-btn" data-action="menu-class-size" data-id="${c.id}" data-big="false" aria-pressed="${!c.settings.big}" ${lock}>Kleines 1×1</button>
+                <button type="button" class="seg-btn" data-action="menu-class-size" data-id="${c.id}" data-big="true" aria-pressed="${!!c.settings.big}" ${lock}>Grosses 1×1</button>
               </div></div>
           </article>`;
         }).join('')}</div>` : '<p class="empty">Du hast noch keine Klasse.</p>'}
@@ -143,7 +144,7 @@ function menuSectionHTML(sec) {
           </div>
           ${c.secret === 'class' ? `<div class="field class-pw-list"><span class="label">Klassenpasswörter</span>
             ${(klass.list || []).length ? klass.list.map((k) => `<label class="class-pw-row"><span>${esc(k.name)}${k.vokaboom_class && vbClassById(k.vokaboom_class) ? ' <small class="muted">gilt auch in Vokaboom</small>' : ''}</span>
-              <input type="text" data-class-pw="${k.id}" value="${esc(classPwOfClass(k))}" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="z. B. Sommer2026"></label>`).join('')
+              <input type="text" data-class-pw="${k.id}" value="${esc(classPwOfClass(k))}" ${classMay(k, 'logins') ? '' : `disabled title="${PERM_ONLY}"`} maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="z. B. Sommer2026"></label>`).join('')
               : '<p class="small muted">Noch keine Klassen.</p>'}
             <small class="muted">Klassen ohne Klassenpasswort bekommen Kärtchen mit Bildern. Die Bilder und das eigene Passwort jedes Kindes funktionieren weiterhin.</small></div>` : ''}
           ${c.secret !== 'pics' && klass.noPw ? '<p class="banner bad small">Für Passwörter zuerst <code>supabase/einmaleins.sql</code> in Supabase nochmals ausführen.</p>' : ''}

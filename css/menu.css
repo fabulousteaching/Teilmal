@@ -87,6 +87,10 @@
 .cls-card { display: grid; gap: .7rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 20px; background: var(--paper); }
 .cls-card header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .8rem; }
 .cls-card h3 { margin: 0; font-size: 1.2rem; }
+.cls-name { display: inline-flex; align-items: baseline; gap: .35rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.cls-name span { color: var(--ink-3); font-weight: 600; transition: transform .15s; }
+.cls-name:hover { color: var(--brand); }
+.cls-name:hover span { color: var(--brand); transform: translateX(2px); }
 .cls-card header small { color: var(--ink-2); }
 .cls-links { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .45rem; }
 .cls-link {
