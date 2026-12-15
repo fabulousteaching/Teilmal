@@ -7,11 +7,19 @@
 //
 // Einrichten (siehe supabase/ANLEITUNG.md, Abschnitt „Einladungen per E-Mail“):
 //   supabase/einladung-mail.sql ausführen (Spalten für die Versand-Grenzen)
-//   Secret BREVO_API_KEY (Brevo, EU) oder RESEND_API_KEY (Resend)
-//   Secret MAIL_FROM = Absender-Adresse auf einer beim Anbieter bestätigten Domain, z. B. einladung@fabulousteaching.ch
+//   Versand über ein eigenes Postfach (SMTP, z. B. Infomaniak) – empfohlen:
+//     Secrets SMTP_HOST (mail.infomaniak.com), SMTP_PORT (465), SMTP_USER (Login des Postfachs), SMTP_PASS (sein Passwort)
+//     Supabase sperrt ausgehende Verbindungen auf Port 25 und 587 – darum Port 465 (SSL/TLS).
+//   oder über einen E-Mail-Dienst: Secret BREVO_API_KEY (Brevo, EU) oder RESEND_API_KEY (Resend)
+//   Secret MAIL_FROM = Absender-Adresse, z. B. noreply@fabulousteaching.ch (bei SMTP: das Postfach selbst oder eine
+//     Adresse/ein Alias davon; bei Brevo/Resend: auf einer dort bestätigten Domain)
+//   Secret MAIL_FROM_TEILMAL (freiwillig) = eigene Absender-Adresse für Einladungen aus Teilmal, z. B. teilmal@fabulousteaching.ch;
+//     fehlt sie (oder ist sie ungültig), verschickt auch Teilmal mit MAIL_FROM
+// Reihenfolge: SMTP (wenn SMTP_HOST, SMTP_USER und SMTP_PASS gesetzt sind), sonst Brevo, sonst Resend.
 // An den E-Mail-Anbieter gehen nur die Adressen der beiden Lehrpersonen, der Klassenname und der Link – keine Daten der Kinder.
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import nodemailer from 'npm:nodemailer@6';
 
 const APPS: Record<string, { invites: string; classes: string; name: string; other: string; url: string; color: string }> = {
   vokaboom: { invites: 'vokaboom_class_invites', classes: 'vokaboom_classes', name: 'Vokaboom', other: 'Teilmal', url: 'https://vokaboom.fabulousteaching.ch/', color: '#7c5cff' },
@@ -32,8 +40,35 @@ const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { sta
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const emailOk = (s: string) => /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/.test(s) && s.length <= 200;
 
-/** E-Mail über Brevo oder Resend verschicken; liefert '' oder einen Fehlertext */
+/** eigenes Postfach (SMTP), falls eingerichtet */
+function smtpCfg() {
+  const host = (Deno.env.get('SMTP_HOST') ?? '').trim(), user = (Deno.env.get('SMTP_USER') ?? '').trim(), pass = Deno.env.get('SMTP_PASS') ?? '';
+  if (!host || !user || !pass) return null;
+  const port = Number((Deno.env.get('SMTP_PORT') ?? '').trim() || 465) || 465;
+  return { host, port, user, pass };
+}
+const mailReady = () => !!(smtpCfg() || Deno.env.get('BREVO_API_KEY') || Deno.env.get('RESEND_API_KEY'));
+
+/** E-Mail über SMTP, Brevo oder Resend verschicken; liefert '' oder einen Fehlertext */
 async function send(m: { fromName: string; from: string; to: string; replyTo: string; subject: string; text: string; html: string }): Promise<string> {
+  const smtp = smtpCfg();
+  if (smtp) {
+    const t = nodemailer.createTransport({
+      host: smtp.host, port: smtp.port, secure: smtp.port === 465, // 465: gleich verschlüsselt; sonst STARTTLS
+      auth: { user: smtp.user, pass: smtp.pass },
+      name: m.from.split('@')[1], // Rechnername beim Gruss (EHLO)
+      connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000,
+    });
+    try {
+      await t.sendMail({ from: { name: m.fromName, address: m.from }, to: m.to, replyTo: m.replyTo, subject: m.subject, text: m.text, html: m.html });
+      return '';
+    } catch (e) {
+      // nur Fehlercode loggen (z. B. EAUTH = Login/Passwort falsch, ETIMEDOUT/ESOCKET/ECONNECTION = Server/Port), nie Zugangsdaten
+      const x = e as { code?: string; responseCode?: number; command?: string };
+      console.error('Mail SMTP', x.code ?? 'Fehler', x.responseCode ?? '', x.command ?? '');
+      return 'send_failed';
+    } finally { t.close(); }
+  }
   const brevo = Deno.env.get('BREVO_API_KEY') ?? '', resend = Deno.env.get('RESEND_API_KEY') ?? '';
   let r: Response;
   if (brevo) {
@@ -63,7 +98,7 @@ Deno.serve(async (req) => {
     if (!svc) { try { const k = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}'); svc = String(Object.values(k)[0] ?? ''); } catch { /* */ } }
     if (!svc) return json({ error: 'no_service_key' }, 500);
     const from = (Deno.env.get('MAIL_FROM') ?? '').trim();
-    if (!emailOk(from) || !(Deno.env.get('BREVO_API_KEY') || Deno.env.get('RESEND_API_KEY'))) return json({ error: 'no_key' }, 500);
+    if (!emailOk(from) || !mailReady()) return json({ error: 'no_key' }, 500);
     const admin = createClient(url, svc, { auth: { persistSession: false } });
 
     // nur angemeldete Lehrpersonen
@@ -128,7 +163,9 @@ Deno.serve(async (req) => {
 <p style="font-size:12px;line-height:1.5;color:#8a8ea0;margin:0">Diese E-Mail hat ${esc(A.name)} im Auftrag von ${esc(user.email)} verschickt. Wenn du antwortest, geht die Antwort direkt an ${esc(user.email)}.</p>
 </div></body></html>`;
 
-    const err = await send({ fromName: A.name, from, to: inv.email, replyTo: user.email, subject, text, html });
+    const fromTm = (Deno.env.get('MAIL_FROM_TEILMAL') ?? '').trim();
+    const sender = A === APPS.einmaleins && emailOk(fromTm) ? fromTm : from;
+    const err = await send({ fromName: A.name, from: sender, to: inv.email, replyTo: user.email, subject, text, html });
     if (err) { // nicht verschickt: Vormerkung zurücknehmen, damit man es gleich nochmals versuchen kann
       await admin.from(A.invites).update({ mailed_at: inv.mailed_at, mail_n: n }).eq('token', token);
       return json({ error: err }, 502);
