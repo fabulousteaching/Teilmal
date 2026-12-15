@@ -142,7 +142,7 @@ function submitInput(v) {
   const before = statOf(t.key) ? { ...statOf(t.key) } : null;
   const ok = recordAnswer(t, v, ms, db.prog, `m:${ex.mode}`);
   coinNoteAnswer(t);
-  if (ok) earnPoints(pointsFor(before, ms, true), $('#tcard'), t);
+  if (ok) earnPoints(pointsFor(before, ms, true, 1, t), $('#tcard'), t);
   const card = $('#tcard'), fb = $('#fb');
   if (ok) {
     ex.right++;
@@ -209,7 +209,7 @@ function exChoose(btn) {
   const before = statOf(t.key) ? { ...statOf(t.key) } : null;
   const ok = recordAnswer(t, v, ms, db.prog, `m:${ex.mode}`);
   coinNoteAnswer(t);
-  if (ok) earnPoints(pointsFor(before, ms, true, 0.75), $('#tcard'), t); // Auswählen ist leichter
+  if (ok) earnPoints(pointsFor(before, ms, true, 0.75, t), $('#tcard'), t); // Auswählen ist leichter
   ex.phase = 'done';
   $$('.choice').forEach((b) => { b.disabled = true; if (Number(b.dataset.v) === t.answer) b.classList.add('right'); });
   $('#slot .slot-val').textContent = t.answer;
@@ -258,7 +258,7 @@ function finishExercise() {
   if (st >= 2) { sfx.win(); confetti(); }
   // Bonus für eine gute Runde: ab 80 % richtig 2 Punkte, alles richtig 4 Punkte
   // (Reihen-Treppe: kleiner, bei leichten Reihen klein oder gar keiner)
-  const bonus = m === 'reihen' ? stairBonus(ex.reihe, acc) : ex.total >= 10 ? (ex.right === ex.total ? 4 : acc >= 0.8 ? 2 : 0) : 0;
+  const bonus = m === 'reihen' ? stairBonus(ex.reihe, acc) : ex.total >= 10 ? roundBonus(ex.right === ex.total ? 4 : acc >= 0.8 ? 2 : 0, ex.picker?.pool) : 0;
   if (bonus) setTimeout(() => earnPoints(bonus, $('.result h2')), 700);
   // automatische Reihenauswahl: Sitzt eine Übungsreihe jetzt, kommt eine neue dazu
   const moved = m !== 'reihen' && typeof autoRowsAfterRound === 'function' ? autoRowsAfterRound() : null;

@@ -1571,7 +1571,7 @@ function classMulKeys(c) {
   return keys;
 }
 
-/* ---------- Münzensperren (automatisch: Reihensperre für 1er/2er/5er/10er/20er; von Hand: durch die Lehrperson) ---------- */
+/* ---------- Münzensperren (automatisch: Reihensperre für 1er/2er/5er/10er/11er/20er; von Hand: durch die Lehrperson) ---------- */
 const LOCK_RECENT = 7 * 864e5;
 const autoLockOf = (p) => (p?.lock && Date.now() - p.lock.at < LOCK_RECENT ? p.lock : null);
 /** Gerade aktive Reihensperre eines Kindes (aus seinem Übungsstand), ohne die, die die Lehrperson aufgehoben hat */
@@ -1624,8 +1624,9 @@ function coinLockPanelHTML(c, rows) {
   const name = (r) => `<button class="link-btn kid-link" data-action="stats-kid" data-id="${r.st.id}">${kidWordImg(r.st.username, 'kid-mini')}${esc(kidName(r.st))}</button>`;
   return `<div class="panel lock-panel" id="lock-panel">
     <div class="stats-head"><h2>🔒 Münzensperren</h2>${active.length || man.length ? `<span class="pill ${active.length ? 'mid' : ''}">${active.length + man.length}</span>` : ''}</div>
-    <p class="hint">Reihensperre: Übt ein Kind die 1er-, 2er-, 5er-, 10er- oder 20er-Reihe ganz oft hintereinander (35 der letzten 40 Antworten innert 15 Minuten),
-      gibt es für diese Reihe 30 Minuten lang keine Münzen. Üben geht weiter, andere Reihen bringen weiter Münzen; die Sperre hebt sich von selbst auf – oder du hebst sie hier früher auf.
+    <p class="hint">Rechnungen aus der 1er-, 2er-, 5er-, 10er-, 11er- oder 20er-Reihe, die ein Kind schon kann, geben nur ½ Punkt (1er, 10er ¼), wenn es die Reihen selbst ausgewählt hat.
+      Reihensperre: Übt ein Kind ganz oft hintereinander nur Rechnungen aus diesen Reihen (35 der letzten 40 Antworten innert 15 Minuten),
+      gibt es für diese Reihen 30 Minuten lang keine Münzen. Üben geht weiter, andere Reihen bringen weiter Münzen; die Sperre hebt sich von selbst auf – oder du hebst sie hier früher auf.
       Du kannst einem Kind die Münzen auch selbst ganz sperren: Üben und Spielen geht weiter, es gibt nur keine neuen Münzen.</p>
     <div class="lock-cols">
       <div><h3>Reihensperre aktiv</h3>
