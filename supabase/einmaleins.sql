@@ -130,6 +130,9 @@ create table if not exists public.einmaleins_class_invites (
 create index if not exists einmaleins_class_invites_class on public.einmaleins_class_invites (class_id);
 -- Einladung gilt auch für die verbundene Klasse im anderen Tool (Vokaboom), wenn es eine gibt
 alter table public.einmaleins_class_invites add column if not exists both_tools boolean not null default false;
+-- Einladung direkt per E-Mail verschickt (Supabase-Funktion „invite-mail“): wann zuletzt, wie oft
+alter table public.einmaleins_class_invites add column if not exists mailed_at timestamptz;
+alter table public.einmaleins_class_invites add column if not exists mail_n integer not null default 0;
 alter table public.einmaleins_class_teachers enable row level security; -- keine Policies: nur über die Funktionen unten
 alter table public.einmaleins_class_invites enable row level security;  -- keine Policies: nur über die Funktionen unten
 revoke all on public.einmaleins_class_teachers, public.einmaleins_class_invites from anon, authenticated;
