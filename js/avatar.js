@@ -25,9 +25,15 @@ const avPPC = () => Math.max(1, +avCfg().perCoin || AV_POINTS_PER_COIN);
 /** Avatar für dieses Kind sichtbar? (solange nichts geladen ist: ja) */
 const avatarOn = () => avCfg().on !== false;
 /** Münzensperre der Lehrperson (gilt, solange „until“ nicht vorbei ist; until = null: bis sie aufgehoben wird) */
-const avLock = () => { const l = isKid() ? avCfg().lock : null; return l && typeof l === 'object' && (l.until == null || Date.parse(l.until) > Date.now()) ? l : null; };
+const avTeacherLock = () => { const l = isKid() ? avCfg().lock : null; return l && typeof l === 'object' && (l.until == null || Date.parse(l.until) > Date.now()) ? l : null; };
+/** Sperre des Tools selbst, falls es eine kennt (Teilmal: 24 Std. keine Münzen nach «leichte Reihen sammeln», js/coins.js).
+    Das Tool liefert { at, until, text } oder null. */
+const avToolLock = () => { try { const l = typeof avatarToolLock === 'function' ? avatarToolLock() : null; return l && typeof l === 'object' ? l : null; } catch { return null; } };
+/** Gibt es gerade keine Münzen? Sperre der Lehrperson oder des Tools – Punkte verfallen, Üben und Spielen geht weiter */
+const avLock = () => avTeacherLock() || (isKid() ? avToolLock() : null);
 function avLockText(l = avLock()) {
   if (!l) return '';
+  if (l.text) return l.text;
   const d = l.until ? new Date(l.until) : null;
   const end = !d ? '' : d.toDateString() === new Date().toDateString() ? ' für heute'
     : ` bis ${d.toLocaleDateString('de-CH', { weekday: 'long', day: 'numeric', month: 'numeric' })}`;

@@ -142,7 +142,7 @@ function submitInput(v) {
   const before = statOf(t.key) ? { ...statOf(t.key) } : null;
   const ok = recordAnswer(t, v, ms, db.prog, `m:${ex.mode}`);
   coinNoteAnswer(t);
-  if (ok) earnPoints(pointsFor(before, ms, true, 1, t), $('#tcard'), t);
+  if (ok) earnPoints(pointsFor(before, ms, true, 1, t), $('#tcard'));
   const card = $('#tcard'), fb = $('#fb');
   if (ok) {
     ex.right++;
@@ -209,7 +209,7 @@ function exChoose(btn) {
   const before = statOf(t.key) ? { ...statOf(t.key) } : null;
   const ok = recordAnswer(t, v, ms, db.prog, `m:${ex.mode}`);
   coinNoteAnswer(t);
-  if (ok) earnPoints(pointsFor(before, ms, true, 0.75, t), $('#tcard'), t); // Auswählen ist leichter
+  if (ok) earnPoints(pointsFor(before, ms, true, 0.75, t), $('#tcard')); // Auswählen ist leichter
   ex.phase = 'done';
   $$('.choice').forEach((b) => { b.disabled = true; if (Number(b.dataset.v) === t.answer) b.classList.add('right'); });
   $('#slot .slot-val').textContent = t.answer;
@@ -303,7 +303,7 @@ function renderReihenStart() {
       <div class="reihen">${ps.reihen.map((r) => `<button type="button" class="reihe r${r}" data-action="reihe-pick" data-r="${r}" aria-pressed="${ex.reihe === r}"><b>${r}</b><small>er</small></button>`).join('')}</div>
       <p class="hint">Vorgeschlagen ist die Reihe, die dir am meisten Mühe macht. Zuerst gehst du die Treppe hinauf (1 ${SIGN()} ${ex.reihe}, 2 ${SIGN()} ${ex.reihe} …), dann wieder hinunter (10 ${SIGN()} ${ex.reihe}, 9 ${SIGN()} ${ex.reihe} …). Für jede Stufe hast du 3 Versuche.</p>
       ${typeof stairFull === 'function' && !gamesFree() ? `<p class="stair-coin-note">${COIN_SVG}<span>Der Reihe nach rechnen ist leichter – darum gibt es auf der Treppe weniger Punkte als im Trainer. Ganz ohne Fehler: <b>${stairFull(ex.reihe)} Punkte</b> mit der ${ex.reihe}er-Reihe.${stairPoints(ex.reihe) < 0.4 ? ' Schwierigere Reihen bringen mehr.' : ''}</span></p>` : ''}
-      ${(() => { if (typeof coinLock !== 'function') return ''; const L = coinLock([ex.reihe]); return L.locked ? `<p class="coin-lock-note">🔒 ${esc(coinLockText(L))}</p>` : ''; })()}
+      ${(() => { if (typeof coinLock !== 'function') return ''; const L = coinLock(); return L.locked ? `<p class="coin-lock-note">🔒 ${esc(coinLockText(L))}</p>` : ''; })()}
       <button class="btn primary big" data-action="reihe-go">${icon('play')} Los</button>
     </div>
   </section>`;
@@ -363,7 +363,7 @@ function reiheAnswer(v) {
   const st = $(`.stair[data-a="${t.a}"]`);
   const card = $('#tcard');
   if (ok) {
-    if (first) { ex.right++; earnPoints(stairPoints(ex.reihe), card, t); }
+    if (first) { ex.right++; earnPoints(stairPoints(ex.reihe), card); }
     sfx.jump();
     pad.active = false;
     card?.classList.add('good');
