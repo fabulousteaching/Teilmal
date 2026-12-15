@@ -55,7 +55,7 @@ Laufen Vokaboom und Teilmal beide unter fabulousteaching.ch (`vokaboom.fabuloust
 
 ## Einladungen per E-Mail (Lehrpersonen einladen)
 
-Teilmal kann Einladungen an Lehrpersonen **direkt per E-Mail verschicken** – mit derselben Supabase-Funktion `invite-mail` wie Vokaboom. Sie wird im gemeinsamen Supabase-Projekt **nur einmal** eingerichtet und gilt dann für beide Tools. Die Schritte stehen in der Vokaboom-Anleitung (`supabase/ANLEITUNG.md`, Abschnitt «Einladungen per E-Mail»); die Dateien liegen auch hier: `supabase/functions/invite-mail/index.ts` und `supabase/einladung-mail.sql`. Kurz: Konto bei Brevo, Domain bestätigen, `einladung-mail.sql` ausführen, Funktion `invite-mail` anlegen («Verify JWT» aus), Secrets `BREVO_API_KEY` und `MAIL_FROM` setzen.
+Teilmal kann Einladungen an Lehrpersonen **direkt per E-Mail verschicken** – mit derselben Supabase-Funktion `invite-mail` wie Vokaboom. Sie wird im gemeinsamen Supabase-Projekt **nur einmal** eingerichtet und gilt dann für beide Tools. Die Schritte stehen in der Vokaboom-Anleitung (`supabase/ANLEITUNG.md`, Abschnitt «Einladungen per E-Mail»); die Dateien liegen auch hier: `supabase/functions/invite-mail/index.ts` und `supabase/einladung-mail.sql`. Kurz: `einladung-mail.sql` ausführen, Funktion `invite-mail` anlegen («Verify JWT» aus) und die Secrets setzen – empfohlen über das Postfach bei Infomaniak (`SMTP_HOST` = `mail.infomaniak.com`, `SMTP_PORT` = `465`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` = z. B. `noreply@fabulousteaching.ch`, freiwillig `MAIL_FROM_TEILMAL` als eigener Absender für Teilmal), sonst über Brevo (`BREVO_API_KEY` und `MAIL_FROM`).
 
 Solange das nicht eingerichtet ist, öffnet sich wie bisher das eigene Mailprogramm mit fertigem Text, oder man kopiert den Link.
 
