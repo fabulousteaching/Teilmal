@@ -61,6 +61,13 @@ async function cloudInit() {
   if (!cloudConfigured()) return;
   const hp = new URLSearchParams(location.hash.slice(1));
   const fromMail = hp.has('access_token') ? (hp.get('type') || 'link') : '';
+  if (hp.has('message') && !hp.has('access_token')) {
+    // Neue E-Mail-Adresse: erster von zwei Bestätigungs-Links angeklickt
+    try { history.replaceState(null, '', siteUrl() + location.search); } catch { /* */ }
+    toast(/other email/i.test(hp.get('message'))
+      ? 'Bestätigt! Klicke jetzt noch auf den Link in der E-Mail an die andere Adresse – dann gilt die neue E-Mail-Adresse.'
+      : hp.get('message'));
+  }
   if (hp.has('error') || hp.has('error_code') || hp.has('error_description')) {
     const code = hp.get('error_code') || hp.get('error') || '';
     try { history.replaceState(null, '', siteUrl() + location.search); } catch { /* */ }
@@ -78,6 +85,7 @@ async function cloudInit() {
       setCloudUser(data.session.user);
       renderAccountSlot();
       if (fromMail === 'signup') toast('Deine E-Mail-Adresse ist bestätigt. Willkommen bei Teilmal!');
+      if (fromMail === 'email_change') toast(`Deine neue E-Mail-Adresse ${data.session.user.email} ist bestätigt.`);
       if (ui.view === 'home') render();
     }
   } catch { /* offline: läuft ohne Konto weiter */ }
@@ -135,13 +143,14 @@ function cloudErrorText(e) {
   const code = String(e?.code || ''), msg = String(e?.message || e || '');
   if (code === 'email_not_confirmed' || /email not confirmed/i.test(msg)) return 'Bitte bestätige zuerst deine E-Mail-Adresse: Klicke auf den Link in der E-Mail, die du beim Erstellen des Kontos bekommen hast.';
   if (code === 'invalid_credentials' || /invalid login credentials/i.test(msg)) return 'E-Mail-Adresse oder Passwort stimmt nicht.';
-  if (code === 'user_already_exists' || code === 'email_exists' || /already (registered|exists)/i.test(msg)) return 'Mit dieser E-Mail-Adresse gibt es schon ein Konto (zum Beispiel von Vokaboom). Melde dich einfach an.';
+  if (code === 'user_already_exists' || code === 'email_exists' || /already (registered|exists)/i.test(msg)) return 'Mit dieser E-Mail-Adresse gibt es schon ein Konto (zum Beispiel von Vokaboom). Melde dich an – oder nutze „Passwort vergessen?“.';
   if (code === 'over_email_send_rate_limit' || /email rate limit/i.test(msg)) return 'Es wurden gerade zu viele E-Mails verschickt. Versuch es in einer Stunde nochmal.';
   if (/error sending|sending (recovery|confirmation)|smtp/i.test(msg)) return 'Die E-Mail konnte nicht verschickt werden. Dafür muss in Supabase ein E-Mail-Versand (SMTP) eingerichtet sein – siehe supabase/ANLEITUNG.md.';
   if (code === 'weak_password' || /password.*(least|short|weak|characters)/i.test(msg)) return 'Das Passwort ist zu schwach. Nimm mindestens 8 Zeichen.';
   if (code === 'same_password') return 'Das ist schon dein Passwort.';
   if (code === 'wrong_password') return 'Das aktuelle Passwort stimmt nicht.';
   if (code === 'signup_disabled' || /signups? not allowed/i.test(msg)) return 'Neue Konten sind gerade ausgeschaltet.';
+  if (code === 'email_address_invalid' || code === 'email_address_not_authorized' || /email.*invalid|invalid.*email|not authorized/i.test(msg)) return 'An diese E-Mail-Adresse kann Supabase gerade nichts schicken. Prüf die Adresse – oder richte in Supabase einen E-Mail-Versand (SMTP) ein.';
   if (code === 'over_request_rate_limit' || e?.status === 429) return 'Zu viele Versuche. Warte einen Moment und versuch es nochmal.';
   if (code === '42P01' || code === 'PGRST205' || code === 'PGRST202' || /relation .* does not exist|could not find the (table|function)/i.test(msg)) return 'In Supabase fehlen die Tabellen für Teilmal: Bitte supabase/einmaleins.sql im SQL Editor ausführen.';
   if (code === '42501' || /permission denied|row-level security/i.test(msg)) return 'Keine Berechtigung: Bitte supabase/einmaleins.sql in Supabase nochmals ganz ausführen.';

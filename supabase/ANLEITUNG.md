@@ -53,6 +53,10 @@ Fertig. Oben rechts **Anmelden → Ich bin Lehrperson**.
 
 Laufen Vokaboom und Teilmal beide unter fabulousteaching.ch (`vokaboom.fabulousteaching.ch` und `teilmal.fabulousteaching.ch`), teilen sie sich die Anmeldung über Cookies dieser Domain: Wer in einem Tool angemeldet ist (Lehrperson oder Kind), ist es auf demselben Gerät auch im anderen; Abmelden gilt für beide. Dafür muss Teilmal die eigene Adresse haben (siehe README, „Online stellen“). Kinder können ausserdem mit dem Knopf „ABC Vokabeln üben“ / „1×1 Rechnen üben“ direkt angemeldet ins andere Tool wechseln.
 
+## Passwort vergessen
+
+Im Anmelde-Fenster die E-Mail-Adresse eingeben und auf **Passwort vergessen?** klicken. Der Link in der E-Mail öffnet Teilmal, dort wählt man ein neues Passwort (es gilt auch für Vokaboom – es ist dasselbe Konto). Den E-Mail-Versand dafür richtest du im gemeinsamen Supabase-Projekt **einmal** ein (Authentication → Emails → SMTP Settings, siehe Vokaboom-Anleitung); er gilt dann für beide Tools. Damit der Link wirklich in Teilmal landet, muss die Teilmal-Adresse unter **Redirect URLs** stehen (Schritt 2), sonst öffnet er Vokaboom – das neue Passwort setzen geht dort genauso.
+
 ## Einladungen per E-Mail (Lehrpersonen einladen)
 
 Teilmal kann Einladungen an Lehrpersonen **direkt per E-Mail verschicken** – mit derselben Supabase-Funktion `invite-mail` wie Vokaboom. Sie wird im gemeinsamen Supabase-Projekt **nur einmal** eingerichtet und gilt dann für beide Tools. Die Schritte stehen in der Vokaboom-Anleitung (`supabase/ANLEITUNG.md`, Abschnitt «Einladungen per E-Mail»); die Dateien liegen auch hier: `supabase/functions/invite-mail/index.ts` und `supabase/einladung-mail.sql`. Kurz: `einladung-mail.sql` ausführen, Funktion `invite-mail` anlegen («Verify JWT» aus) und die Secrets setzen – empfohlen über das Postfach bei Infomaniak (`SMTP_HOST` = `mail.infomaniak.com`, `SMTP_PORT` = `465`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` = z. B. `noreply@fabulousteaching.ch`, freiwillig `MAIL_FROM_TEILMAL` als eigener Absender für Teilmal), sonst über Brevo (`BREVO_API_KEY` und `MAIL_FROM`).
