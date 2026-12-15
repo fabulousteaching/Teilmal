@@ -53,6 +53,12 @@ Fertig. Oben rechts **Anmelden → Ich bin Lehrperson**.
 
 Laufen Vokaboom und Teilmal beide unter fabulousteaching.ch (`vokaboom.fabulousteaching.ch` und `teilmal.fabulousteaching.ch`), teilen sie sich die Anmeldung über Cookies dieser Domain: Wer in einem Tool angemeldet ist (Lehrperson oder Kind), ist es auf demselben Gerät auch im anderen; Abmelden gilt für beide. Dafür muss Teilmal die eigene Adresse haben (siehe README, „Online stellen“). Kinder können ausserdem mit dem Knopf „ABC Vokabeln üben“ / „1×1 Rechnen üben“ direkt angemeldet ins andere Tool wechseln.
 
+## Einladungen per E-Mail (Lehrpersonen einladen)
+
+Teilmal kann Einladungen an Lehrpersonen **direkt per E-Mail verschicken** – mit derselben Supabase-Funktion `invite-mail` wie Vokaboom. Sie wird im gemeinsamen Supabase-Projekt **nur einmal** eingerichtet und gilt dann für beide Tools. Die Schritte stehen in der Vokaboom-Anleitung (`supabase/ANLEITUNG.md`, Abschnitt «Einladungen per E-Mail»); die Dateien liegen auch hier: `supabase/functions/invite-mail/index.ts` und `supabase/einladung-mail.sql`. Kurz: Konto bei Brevo, Domain bestätigen, `einladung-mail.sql` ausführen, Funktion `invite-mail` anlegen («Verify JWT» aus), Secrets `BREVO_API_KEY` und `MAIL_FROM` setzen.
+
+Solange das nicht eingerichtet ist, öffnet sich wie bisher das eigene Mailprogramm mit fertigem Text, oder man kopiert den Link.
+
 ## Was gespeichert wird
 
 - Von Lehrpersonen: die E-Mail-Adresse (für die Anmeldung), die Klassen mit ihren Einstellungen.

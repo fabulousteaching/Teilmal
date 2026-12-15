@@ -1532,6 +1532,7 @@ td.hard-chips { display: table-cell; }
 .team-who > span:first-of-type { font-weight: 600; overflow-wrap: anywhere; }
 .shared-pill { font-size: .75rem; }
 .invite-link { width: 100%; font-size: .85rem; margin: .4rem 0; }
+.invite-why { background: var(--orange-wash); color: var(--ink); padding: .6rem .85rem; border-radius: 12px; font-size: .92rem; }
 .team-modal .modal-body { display: grid; gap: .7rem; }
 .team-modal .row.end { justify-content: flex-end; }
 

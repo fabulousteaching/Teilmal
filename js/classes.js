@@ -669,7 +669,7 @@ function classTeamHTML(c) {
       ${row(t.owner?.email, t.owner?.me ? 'du · Klasse gehört dir' : 'Klasse gehört ihr/ihm')}
       ${(t.teachers || []).map((x) => row(x.email, x.me ? 'du' : '', mine ? `<button class="btn small ghost" data-action="team-remove" data-id="${x.id}" data-cls="${c.id}">Entfernen</button>` : x.me ? `<button class="btn small ghost" data-action="team-leave" data-id="${x.id}" data-cls="${c.id}">Klasse verlassen</button>` : '')).join('')}
       ${(t.invites || []).map((x) => `<li class="team-row pending"><span class="team-who">${icon('mail')}<span>${esc(x.email)}</span><span class="pill">eingeladen – noch nicht angenommen</span></span>
-        <span class="row"><button class="btn small secondary" data-action="team-invite-show" data-email="${esc(x.email)}" data-token="${esc(x.token)}" data-cls="${c.id}">Link nochmals</button><button class="btn small ghost" data-action="team-invite-del" data-token="${esc(x.token)}" data-cls="${c.id}">Zurückziehen</button></span></li>`).join('')}
+        <span class="row"><button class="btn small secondary" data-action="team-invite-resend" data-email="${esc(x.email)}" data-token="${esc(x.token)}" data-cls="${c.id}">Nochmals senden</button><button class="btn small ghost" data-action="team-invite-del" data-token="${esc(x.token)}" data-cls="${c.id}">Zurückziehen</button></span></li>`).join('')}
     </ul>`;
   }
   return `<div class="panel team-panel">
@@ -687,9 +687,9 @@ function openTeamInvite(cid) {
       <label class="field" for="team-email"><span class="label">E-Mail-Adresse der Lehrperson</span>
         <input id="team-email" type="email" inputmode="email" required placeholder="vorname.name@schule.ch"></label>
       ${typeof toolBoth === 'function' && toolBoth() && TEAM.linked(c) ? `<label class="switch big"><input type="checkbox" id="team-both"><span>Auch in ${TEAM.other} einladen<small>Die Klasse ist mit ${TEAM.other} verbunden. Angehakt betreut die Lehrperson sie in beiden Tools mit, sonst nur in ${TEAM.me}.</small></span></label>` : ''}
-      <p class="small muted">Sie bekommt einen Einladungslink. Hat sie noch kein Konto, kann sie mit genau dieser Adresse eines erstellen.</p>
+      <p class="small muted">${TEAM.me} schickt ihr eine E-Mail mit einem Einladungslink. Hat sie noch kein Konto, kann sie mit genau dieser Adresse eines erstellen.</p>
       <p class="form-error" id="team-error" role="alert"></p>
-      <div class="row end"><button type="button" class="btn ghost" data-action="close-modal">Abbrechen</button><button class="btn primary" type="submit">Einladung erstellen</button></div>
+      <div class="row end"><button type="button" class="btn ghost" data-action="close-modal">Abbrechen</button><button class="btn primary" type="submit">${icon('mail')} Einladung senden</button></div>
     </form>`, { label: 'Lehrperson einladen', cls: 'team-modal' });
   const f = $('#team-form');
   f.addEventListener('submit', async (e) => {
@@ -702,13 +702,62 @@ function openTeamInvite(cid) {
       const { data, error } = await cl.rpc(`${TEAM.rpc}_invite_create`, { p_class: cid, p_email: email, p_both: both });
       if (error) throw error;
       loadTeam(cid, true);
-      openTeamInviteLink(cid, email, data, both);
+      btn.textContent = 'Wird gesendet …';
+      const r = await sendInviteMail(data);
+      if (r.ok && !f.isConnected) toast(`✉️ Einladung an ${email} verschickt.`);
+      else if (r.ok) openTeamInviteSent(cid, email, data, both);
+      else openTeamInviteLink(cid, email, data, both, r.why);
     } catch (ex) { err.textContent = teamErrorText(ex); btn.disabled = false; }
   });
   setTimeout(() => $('#team-email')?.focus(), 60);
 }
-/** Fenster: Einladung verschicken (eigenes Mailprogramm) oder Link kopieren */
-function openTeamInviteLink(cid, email, token, both = false) {
+/* ---------- Einladung direkt per E-Mail (Supabase-Funktion „invite-mail“, siehe supabase/ANLEITUNG.md) ----------
+   Ist die Funktion noch nicht eingerichtet oder klappt der Versand nicht, geht es wie bisher mit dem eigenen Mailprogramm. */
+let inviteMailOff = false; // Funktion fehlt oder ist noch nicht fertig eingerichtet: nicht bei jedem Klick nochmals probieren
+const INVITE_MAIL_QUIET = ['missing', 'no_key', 'setup', 'no_service_key'];
+async function sendInviteMail(token) {
+  if (inviteMailOff) return { ok: false, why: 'missing' };
+  let why = 'net';
+  try {
+    const c = await cloudClient();
+    const { error } = await c.functions.invoke('invite-mail', { body: { app: TEAM.rpc, token } });
+    if (!error) return { ok: true };
+    try { why = (await error.context?.json?.())?.error || ''; } catch { why = ''; }
+    if (!why) why = error.context?.status === 404 || /FunctionsFetchError|FunctionsRelayError/.test(error.name || '') ? 'missing' : 'server';
+  } catch { /* offline o. Ä. */ }
+  if (INVITE_MAIL_QUIET.includes(why)) inviteMailOff = true;
+  return { ok: false, why };
+}
+function inviteWhyText(why) {
+  if (!why || INVITE_MAIL_QUIET.includes(why)) return '';
+  if (why === 'too_soon') return 'Diese Einladung wurde eben erst per E-Mail verschickt. Nochmals geht es in einer Minute.';
+  if (why === 'too_often') return 'Diese Einladung wurde schon 5-mal per E-Mail verschickt – öfter geht es nicht.';
+  if (why === 'limit') return `${TEAM.me} hat heute schon sehr viele Einladungen verschickt. Morgen geht es wieder.`;
+  return `${TEAM.me} konnte die E-Mail gerade nicht verschicken.`;
+}
+/** Fenster: Einladung ist per E-Mail unterwegs */
+function openTeamInviteSent(cid, email, token, both = false) {
+  const url = inviteUrl(token);
+  openModal(`<header class="modal-head"><h2>Einladung verschickt</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="Schließen">${icon('x')}</button></header>
+    <div class="modal-body">
+      <p>✉️ Die Einladung ist per E-Mail an <strong>${esc(email)}</strong> unterwegs${both ? ` – für ${TEAM.me} und ${TEAM.other}` : ''}.</p>
+      <p class="small muted">Der Link darin gilt 30 Tage und nur für das Konto mit dieser Adresse. Kommt nichts an, hilft ein Blick in den Spam-Ordner – oder du schickst den Link selbst.</p>
+      <div class="row end"><button type="button" class="btn ghost" data-action="team-copy" data-url="${esc(url)}">${icon('copy')} Link kopieren</button><button type="button" class="btn primary" data-action="close-modal">Fertig</button></div>
+    </div>`, { label: 'Einladung verschickt', cls: 'team-modal' });
+}
+/** Liste: «Nochmals senden» */
+async function teamInviteResend(el) {
+  const { cls, email, token } = el.dataset;
+  if (el.disabled) return;
+  const old = el.textContent;
+  el.disabled = true; el.textContent = 'Wird gesendet …';
+  const r = await sendInviteMail(token);
+  el.disabled = false; el.textContent = old;
+  if (r.ok) toast(`✉️ Einladung nochmals an ${email} geschickt.`);
+  else openTeamInviteLink(cls, email, token, false, r.why);
+}
+/** Fenster: Einladung verschicken (eigenes Mailprogramm) oder Link kopieren – wenn der direkte Versand nicht geht */
+function openTeamInviteLink(cid, email, token, both = false, why = '') {
   const c = klass.list.find((x) => x.id === cid); if (!c || !token) return;
   const url = inviteUrl(token);
   const where = both ? `${TEAM.me} und ${TEAM.other}` : TEAM.me;
@@ -717,7 +766,8 @@ function openTeamInviteLink(cid, email, token, both = false) {
   const mailto = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
   openModal(`<header class="modal-head"><h2>Einladung verschicken</h2><button type="button" class="icon-btn" data-action="close-modal" aria-label="Schließen">${icon('x')}</button></header>
     <div class="modal-body">
-      <p>Die Einladung für <strong>${esc(email)}</strong> ist bereit${both ? ` (für ${TEAM.me} und ${TEAM.other})` : ''}. Schick sie jetzt ab:</p>
+      ${inviteWhyText(why) ? `<p class="invite-why" role="status">${esc(inviteWhyText(why))}</p>` : ''}
+      <p>Die Einladung für <strong>${esc(email)}</strong> ist bereit${both ? ` (für ${TEAM.me} und ${TEAM.other})` : ''}. Schick sie jetzt${inviteWhyText(why) ? ' selbst' : ''} ab:</p>
       <div class="row"><a class="btn primary" href="${esc(mailto)}">${icon('mail')} E-Mail schreiben</a><button type="button" class="btn secondary" data-action="team-copy" data-url="${esc(url)}">${icon('copy')} Link kopieren</button></div>
       <p class="small muted">„E-Mail schreiben“ öffnet dein Mailprogramm mit fertigem Text – du musst nur noch senden. Der Link gilt 30 Tage und nur für das Konto mit dieser Adresse.</p>
       <input class="invite-link" type="text" readonly value="${esc(url)}" aria-label="Einladungslink" onclick="this.select()">
@@ -743,7 +793,12 @@ async function teamInviteDelete(cid, token) {
 }
 function teamCopy(text) {
   const done = () => toast('Link kopiert.');
-  const fallback = () => { const el = document.querySelector('.invite-link'); if (el) { el.select(); try { document.execCommand('copy'); done(); } catch { /* von Hand kopieren */ } } };
+  const fallback = () => {
+    const tmp = document.querySelector('.invite-link') ? null : Object.assign(document.createElement('textarea'), { value: text });
+    if (tmp) { tmp.setAttribute('readonly', ''); tmp.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(tmp); }
+    const el = tmp || document.querySelector('.invite-link');
+    el.select(); try { if (document.execCommand('copy')) done(); } catch { /* von Hand kopieren */ } tmp?.remove();
+  };
   try { navigator.clipboard.writeText(text).then(done, fallback); } catch { fallback(); }
 }
 /* ---------- Einladung annehmen: …#invite=<Schlüssel> ---------- */
@@ -1849,7 +1904,7 @@ const classActions = {
   'class-open': (el) => openClass(el.dataset.id),
   'class-tab': (el) => { klass.tab = el.dataset.tab; klass.confirm = ''; render(); if (klass.tab === 'overview') refreshStats(); },
   'team-invite': (el) => openTeamInvite(el.dataset.cls),
-  'team-invite-show': (el) => openTeamInviteLink(el.dataset.cls, el.dataset.email, el.dataset.token),
+  'team-invite-resend': (el) => teamInviteResend(el),
   'team-invite-del': (el) => teamInviteDelete(el.dataset.cls, el.dataset.token),
   'team-remove': (el) => teamRemove(el.dataset.cls, el.dataset.id),
   'team-leave': (el) => teamRemove(el.dataset.cls, el.dataset.id, true),
