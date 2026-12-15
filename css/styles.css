@@ -222,6 +222,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--brand); outline:
 .field { display: grid; gap: .4rem; }
 .switch { display: flex; align-items: center; gap: .7rem; font-weight: 500; cursor: pointer; }
 .switch input { width: 22px; height: 22px; accent-color: var(--brand); flex: none; }
+/* Schalter mit Beschreibung darunter (z. B. «Auch in Teilmal einladen»): Titel, darunter klein die Erklärung; Häkchen oben */
+.switch.big span small { display: block; margin-top: .15rem; color: var(--ink-3); font-weight: 400; font-size: .88rem; line-height: 1.4; }
+.switch.big { align-items: flex-start; }
+.switch.big input { margin-top: .15rem; }
 .switch.small { font-size: .9rem; }
 .spinner { display: inline-block; width: 1em; height: 1em; border-radius: 50%; border: 2.5px solid var(--line-2); border-top-color: var(--brand); animation: spin .8s linear infinite; vertical-align: -2px; }
 @keyframes spin { to { transform: rotate(360deg); } }

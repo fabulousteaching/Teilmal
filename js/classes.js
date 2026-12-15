@@ -686,7 +686,7 @@ function openTeamInvite(cid) {
       <p>Wen möchtest du zur Klasse <strong>${esc(c.name)}</strong> einladen?</p>
       <label class="field" for="team-email"><span class="label">E-Mail-Adresse der Lehrperson</span>
         <input id="team-email" type="email" inputmode="email" required placeholder="vorname.name@schule.ch"></label>
-      ${typeof toolBoth === 'function' && toolBoth() && TEAM.linked(c) ? `<label class="switch"><input type="checkbox" id="team-both"><span>Auch in ${TEAM.other} einladen<small>Die Klasse ist mit ${TEAM.other} verbunden. Angehakt betreut die Lehrperson sie in beiden Tools mit, sonst nur in ${TEAM.me}.</small></span></label>` : ''}
+      ${typeof toolBoth === 'function' && toolBoth() && TEAM.linked(c) ? `<label class="switch big"><input type="checkbox" id="team-both"><span>Auch in ${TEAM.other} einladen<small>Die Klasse ist mit ${TEAM.other} verbunden. Angehakt betreut die Lehrperson sie in beiden Tools mit, sonst nur in ${TEAM.me}.</small></span></label>` : ''}
       <p class="small muted">Sie bekommt einen Einladungslink. Hat sie noch kein Konto, kann sie mit genau dieser Adresse eines erstellen.</p>
       <p class="form-error" id="team-error" role="alert"></p>
       <div class="row end"><button type="button" class="btn ghost" data-action="close-modal">Abbrechen</button><button class="btn primary" type="submit">Einladung erstellen</button></div>
