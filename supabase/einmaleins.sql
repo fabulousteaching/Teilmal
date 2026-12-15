@@ -108,8 +108,8 @@ grant select, delete on public.einmaleins_students to authenticated;
 grant update (first_name, last_initial, pics, pw) on public.einmaleins_students to authenticated;
 grant select on public.einmaleins_progress to authenticated;
 
--- Weitere Lehrpersonen einer Klasse (eingeladen von der Lehrperson, der die Klasse gehört).
--- Sie dürfen alles ausser: die Klasse löschen, Lehrpersonen einladen oder entfernen.
+-- Weitere Lehrpersonen einer Klasse (eingeladen von der Hauptlehrperson, der die Klasse gehört).
+-- Nie: die Klasse löschen, Lehrpersonen einladen oder entfernen. Den Rest legt die Hauptlehrperson pro Lehrperson fest (perms).
 create table if not exists public.einmaleins_class_teachers (
   class_id uuid not null references public.einmaleins_classes (id) on delete cascade,
   teacher_id uuid not null references auth.users (id) on delete cascade,
@@ -117,6 +117,10 @@ create table if not exists public.einmaleins_class_teachers (
   primary key (class_id, teacher_id)
 );
 create index if not exists einmaleins_class_teachers_teacher on public.einmaleins_class_teachers (teacher_id);
+-- Rechte (gleich in Vokaboom): kids = Kinder hinzufügen, del = Kinder löschen, logins = neue Bilder und Passwörter
+-- (auch Klassenpasswort), settings = Reihen, Spielsperren und weitere Einstellungen, Name der Klasse.
+-- Fehlt ein Recht in perms, gilt der Standard: alles ausser Kinder löschen.
+alter table public.einmaleins_class_teachers add column if not exists perms jsonb not null default '{}'::jsonb;
 -- Einladungen: Der Link (token) gilt 30 Tage und nur für das Konto mit genau dieser E-Mail-Adresse.
 create table if not exists public.einmaleins_class_invites (
   token uuid primary key default gen_random_uuid(),
@@ -147,6 +151,17 @@ $$;
 revoke execute on function public.einmaleins_class_can(uuid) from public, anon;
 grant execute on function public.einmaleins_class_can(uuid) to authenticated;
 
+-- Darf die angemeldete Lehrperson das in dieser Klasse? (Hauptlehrperson: alles; weitere Lehrpersonen: laut perms)
+create or replace function public.einmaleins_class_may(p_class uuid, p_perm text)
+returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.einmaleins_classes c where c.id = p_class and c.teacher_id = (select auth.uid()))
+      or exists (select 1 from public.einmaleins_class_teachers t where t.class_id = p_class and t.teacher_id = (select auth.uid())
+        and case when jsonb_typeof(t.perms -> p_perm) = 'boolean' then (t.perms ->> p_perm)::boolean else p_perm <> 'del' end);
+$$;
+revoke execute on function public.einmaleins_class_may(uuid, text) from public, anon;
+grant execute on function public.einmaleins_class_may(uuid, text) to authenticated;
+
 drop policy if exists "einmaleins klassen eigene" on public.einmaleins_classes;
 drop policy if exists "einmaleins klassen lesen" on public.einmaleins_classes;
 drop policy if exists "einmaleins klassen anlegen" on public.einmaleins_classes;
@@ -172,6 +187,65 @@ create policy "einmaleins kinder ändern" on public.einmaleins_students for upda
   using (public.einmaleins_class_can(class_id)) with check (public.einmaleins_class_can(class_id));
 create policy "einmaleins kinder löschen" on public.einmaleins_students for delete to authenticated
   using (public.einmaleins_class_can(class_id));
+-- Löschen nur mit Recht «del» – als Fehlermeldung, damit die App nicht meint, es sei gelöscht
+create or replace function public.einmaleins_students_del_guard()
+returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if current_user = 'authenticated' and not public.einmaleins_class_may(old.class_id, 'del') then
+    raise exception 'not_allowed_del' using errcode = '42501';
+  end if;
+  return old;
+end;
+$$;
+drop trigger if exists einmaleins_students_del_guard on public.einmaleins_students;
+create trigger einmaleins_students_del_guard before delete on public.einmaleins_students
+  for each row execute function public.einmaleins_students_del_guard();
+
+-- Ändern direkt aus der App: prüft die Rechte der weiteren Lehrpersonen (Funktionen auf dem Server prüfen selbst)
+create or replace function public.einmaleins_students_guard()
+returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if current_user <> 'authenticated' then return new; end if;
+  if (to_jsonb(new) -> 'pics', to_jsonb(new) -> 'pw') is distinct from (to_jsonb(old) -> 'pics', to_jsonb(old) -> 'pw')
+      and not public.einmaleins_class_may(old.class_id, 'logins') then
+    raise exception 'not_allowed_logins' using errcode = '42501';
+  end if;
+  if (new.first_name, new.last_initial) is distinct from (old.first_name, old.last_initial) and not public.einmaleins_class_may(old.class_id, 'kids') then
+    raise exception 'not_allowed_kids' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists einmaleins_students_guard on public.einmaleins_students;
+create trigger einmaleins_students_guard before update on public.einmaleins_students
+  for each row execute function public.einmaleins_students_guard();
+
+-- vbSkip (Kind nur in Teilmal gelöscht) gehört zum Löschen, der Rest der Einstellungen zu «settings»
+create or replace function public.einmaleins_classes_guard()
+returns trigger
+language plpgsql set search_path = '' as $$
+declare o jsonb := to_jsonb(old); n jsonb := to_jsonb(new);
+begin
+  if current_user <> 'authenticated' then return new; end if;
+  if n -> 'class_pw' is distinct from o -> 'class_pw' and not public.einmaleins_class_may(old.id, 'logins') then
+    raise exception 'not_allowed_logins' using errcode = '42501';
+  end if;
+  if coalesce(n -> 'settings', '{}') -> 'vbSkip' is distinct from coalesce(o -> 'settings', '{}') -> 'vbSkip'
+      and not (public.einmaleins_class_may(old.id, 'del') or public.einmaleins_class_may(old.id, 'settings')) then
+    raise exception 'not_allowed_del' using errcode = '42501';
+  end if;
+  if (n - 'class_pw' - 'settings', coalesce(n -> 'settings', '{}') - 'vbSkip') is distinct from (o - 'class_pw' - 'settings', coalesce(o -> 'settings', '{}') - 'vbSkip')
+      and not public.einmaleins_class_may(old.id, 'settings') then
+    raise exception 'not_allowed_settings' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists einmaleins_classes_guard on public.einmaleins_classes;
+create trigger einmaleins_classes_guard before update on public.einmaleins_classes
+  for each row execute function public.einmaleins_classes_guard();
 
 drop policy if exists "einmaleins übungsstand lesen" on public.einmaleins_progress;
 create policy "einmaleins übungsstand lesen" on public.einmaleins_progress for select to authenticated
@@ -301,7 +375,7 @@ language plpgsql security definer set search_path = '' as $$
 declare
   s jsonb; u text; p text; fname text; nid uuid; vcls uuid;
 begin
-  if not public.einmaleins_class_can(p_class) then
+  if not public.einmaleins_class_may(p_class, 'kids') then
     raise exception 'not_allowed' using errcode = '42501';
   end if;
   if jsonb_typeof(p_students) <> 'array' or jsonb_array_length(p_students) > 60 then
@@ -793,7 +867,7 @@ begin
   return jsonb_build_object(
     'owner', (select jsonb_build_object('email', u.email, 'me', u.id = auth.uid()) from auth.users u where u.id = cl.teacher_id),
     'mine', own,
-    'teachers', coalesce((select jsonb_agg(jsonb_build_object('id', t.teacher_id, 'email', u.email, 'me', t.teacher_id = auth.uid()) order by t.added_at)
+    'teachers', coalesce((select jsonb_agg(jsonb_build_object('id', t.teacher_id, 'email', u.email, 'me', t.teacher_id = auth.uid(), 'perms', t.perms) order by t.added_at)
       from public.einmaleins_class_teachers t join auth.users u on u.id = t.teacher_id where t.class_id = p_class), '[]'::jsonb),
     'invites', case when own then coalesce((select jsonb_agg(jsonb_build_object('email', i.email, 'token', i.token, 'at', i.created_at) order by i.created_at)
       from public.einmaleins_class_invites i where i.class_id = p_class and i.accepted_at is null and i.created_at > now() - interval '30 days'), '[]'::jsonb) else '[]'::jsonb end);
@@ -812,6 +886,40 @@ begin
 end;
 $$;
 
+-- Rechte einer weiteren Lehrperson festlegen (nur die Hauptlehrperson). Gilt auch in der verbundenen Vokaboom-Klasse.
+create or replace function public.einmaleins_team_perms(p_class uuid, p_teacher uuid, p_perms jsonb)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare clean jsonb := '{}'::jsonb; k text; vcls uuid;
+begin
+  if not exists (select 1 from public.einmaleins_classes c where c.id = p_class and c.teacher_id = auth.uid()) then
+    raise exception 'not_allowed' using errcode = '42501';
+  end if;
+  foreach k in array array['kids', 'del', 'logins', 'settings'] loop
+    if jsonb_typeof(p_perms -> k) = 'boolean' then clean := clean || jsonb_build_object(k, p_perms -> k); end if;
+  end loop;
+  update public.einmaleins_class_teachers t set perms = clean where t.class_id = p_class and t.teacher_id = p_teacher;
+  if not found then raise exception 'not_member' using errcode = 'P0001'; end if;
+  select c.vokaboom_class into vcls from public.einmaleins_classes c where c.id = p_class;
+  if vcls is not null and to_regclass('public.vokaboom_class_teachers') is not null then
+    begin
+      execute 'update public.vokaboom_class_teachers t set perms = $1 from public.vokaboom_classes c
+        where c.id = t.class_id and c.id = $2 and c.teacher_id = $3 and t.teacher_id = $4'
+        using clean, vcls, auth.uid(), p_teacher;
+    exception when others then null; -- Vokaboom kennt noch keine Rechte
+    end;
+  end if;
+  return clean;
+end;
+$$;
+
+-- Meine Rechte in den Klassen, in denen ich weitere Lehrperson bin: { "<Klasse>": { … } }
+create or replace function public.einmaleins_my_perms()
+returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_object_agg(t.class_id, t.perms), '{}'::jsonb) from public.einmaleins_class_teachers t where t.teacher_id = (select auth.uid());
+$$;
+
 -- Offene Einladung zurückziehen (wem die Klasse gehört)
 create or replace function public.einmaleins_invite_delete(p_token uuid)
 returns void
@@ -823,8 +931,10 @@ end;
 $$;
 
 revoke execute on function public.einmaleins_invite_create(uuid, text, boolean), public.einmaleins_invite_accept(uuid), public.einmaleins_class_team(uuid),
-  public.einmaleins_team_remove(uuid, uuid), public.einmaleins_invite_delete(uuid) from public, anon;
+  public.einmaleins_team_remove(uuid, uuid), public.einmaleins_invite_delete(uuid),
+  public.einmaleins_team_perms(uuid, uuid, jsonb), public.einmaleins_my_perms() from public, anon;
 grant execute on function public.einmaleins_invite_create(uuid, text, boolean), public.einmaleins_invite_accept(uuid), public.einmaleins_class_team(uuid),
-  public.einmaleins_team_remove(uuid, uuid), public.einmaleins_invite_delete(uuid) to authenticated;
+  public.einmaleins_team_remove(uuid, uuid), public.einmaleins_invite_delete(uuid),
+  public.einmaleins_team_perms(uuid, uuid, jsonb), public.einmaleins_my_perms() to authenticated;
 revoke execute on function public.einmaleins_invite_info(uuid) from public;
 grant execute on function public.einmaleins_invite_info(uuid) to anon, authenticated;

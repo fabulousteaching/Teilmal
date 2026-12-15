@@ -1578,6 +1578,11 @@ td.hard-chips { display: table-cell; }
 .invite-why { background: var(--orange-wash); color: var(--ink); padding: .6rem .85rem; border-radius: 12px; font-size: .92rem; }
 .team-modal .modal-body { display: grid; gap: .7rem; }
 .team-modal .row.end { justify-content: flex-end; }
+.team-perms { flex-basis: 100%; color: var(--ink-3); font-size: .82rem; padding-left: 1.7rem; }
+.perm-list { display: grid; gap: .75rem; padding: .2rem 0; }
+.perm-lock { display: contents; }
+.perm-note { margin: 0 0 .8rem; padding: .5rem .8rem; border-radius: 12px; background: var(--paper-2); color: var(--ink-2); font-size: .9rem; }
+.class-grid.single { grid-template-columns: minmax(0, 1fr); }
 
 /* Reihen-Treppe: Hinweis auf weniger Punkte */
 .stair-coin-note { display: flex; gap: 8px; align-items: flex-start; margin: .6rem 0 0; padding: .55rem .8rem; border-radius: 14px; background: var(--sun-wash); color: #6b4a00; font-size: .88rem; }
