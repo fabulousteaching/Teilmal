@@ -468,6 +468,7 @@ function renderGame() {
       ${gateModesHTML(g.id)}
       ${g.mulOnly ? '<p class="gate-reihen-text muted small">Hier wird immer mal gerechnet (Spalte · Reihe).</p>' : opPickHTML('game-op', 'gate-ops')}
       <p class="gate-reihen-text muted small">${esc(gateReihenText())}</p>
+      ${(() => { const t = typeof gameCoinBlockText === 'function' ? gameCoinBlockText(true) : null; return t ? `<p class="gate-coin-note">${COIN_SVG}<span>${esc(t)}</span></p>` : ''; })()}
       ${opts ? `<div class="gate-opts">${opts}</div>` : ''}
       ${(g.id === 'kart' || g.id === 'runner') && !webglOK() ? '<div class="gate-need"><p><b>Dieses Spiel braucht 3D-Grafik.</b><br>Auf diesem Gerät geht das leider nicht. Probier ein anderes Spiel!</p></div>'
     : can ? `<button class="btn primary big gate-go" data-action="game-start">${icon('play')} ${free ? 'Spielen' : `Spielen für ${COIN_SVG} ${GAME_COST} Münze`}</button>

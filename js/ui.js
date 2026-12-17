@@ -243,6 +243,10 @@ function reihenPanelHTML() {
   const pick = typeof mustPickRows === 'function' && mustPickRows(); // erstes Anmelden: alle grau, das Kind wählt
   const sel = pick ? [] : ps.reihen;
   const all = !pick && allowed.every((r) => ps.reihen.includes(r));
+  // Münzen nur für bestimmte Reihen (Lehrperson): Münze an diesen Reihen und ein Satz dazu
+  const CR0 = typeof coinRowsAllowed === 'function' ? coinRowsAllowed() : null;
+  const CRmine = CR0 ? allowed.filter((r) => CR0.includes(r)) : [];
+  const CR = CR0 && CRmine.length < allowed.length ? CR0 : null;
   return `<div class="panel reihen-panel ${pick ? 'must-pick' : ''}">
     ${cls ? '' : `<div class="size-pick" role="radiogroup" aria-label="Welches Einmaleins?">
       ${[[false, 'Kleines Einmaleins', 'Reihen 1 bis 10'], [true, 'Grosses Einmaleins', 'Reihen 1 bis 20']].map(([big, t, sub]) => `<button type="button" class="size-btn ${big ? 'big' : ''}" data-action="set-size" data-big="${big}" role="radio" aria-checked="${ps.big === big}"><b>${t}</b><small>${sub}</small></button>`).join('')}
@@ -255,10 +259,11 @@ function reihenPanelHTML() {
     ${!locked && !pick && db.settings.autoRows && db.settings.rowsWhy ? `<p class="auto-rows-note">🎯 <b>Für dich ausgewählt</b> – nach deinem Lernstand: ${ps.reihen.map((r) => `<span class="arn"><b>${r}er</b> ${esc(ROW_WHY[db.settings.rowsWhy[r]] || '')}</span>`).join('')}<small>Du kannst andere Reihen antippen.</small></p>` : ''}
     <div class="reihen ${ps.big ? 'big' : ''}" role="group" aria-label="Reihen">
       ${reihenFor(ps.big).map((r) => {
-        const ok = allowed.includes(r);
-        return `<button type="button" class="reihe r${((r - 1) % 10) + 1} ${r > 10 ? 'gross' : ''}" data-action="toggle-reihe" data-r="${r}" aria-pressed="${sel.includes(r)}" ${!ok || locked ? 'disabled' : ''} aria-label="${r}er-Reihe"><b>${r}</b><small>er</small></button>`;
+        const ok = allowed.includes(r), coin = CR && ok && CR.includes(r);
+        return `<button type="button" class="reihe r${((r - 1) % 10) + 1} ${r > 10 ? 'gross' : ''}" data-action="toggle-reihe" data-r="${r}" aria-pressed="${sel.includes(r)}" ${!ok || locked ? 'disabled' : ''} aria-label="${r}er-Reihe${coin ? ', gibt Münzen' : ''}"><b>${r}</b><small>er</small>${coin ? `<i class="reihe-coin" aria-hidden="true">${COIN_SVG}</i>` : ''}</button>`;
       }).join('')}
     </div>
+    ${CR && !pick ? `<p class="coin-rows-note">${COIN_SVG}<span>${CRmine.length ? `Münzen gibt es bei dir nur für die ${esc(rowsTxt(CRmine))}. Die anderen Reihen kannst du trotzdem üben.` : 'Für deine Reihen gibt es im Moment keine Münzen. Üben kannst du trotzdem.'}</span></p>` : ''}
     ${modes.length > 1 ? opPickHTML('set-op') : ''}
     ${(() => { if (typeof coinLock !== 'function' || pick || (typeof avatarLockNoteHTML === 'function' && isKid() && avatarOn())) return ''; const L = coinLock(); return L.locked ? `<p class="coin-lock-note">🔒 ${esc(coinLockText(L))}</p>` : ''; })()}
   </div>`;

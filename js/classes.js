@@ -15,7 +15,12 @@ const KID_KEY = 'einmaleins.kid';
 const KID_DB_KEY = 'einmaleins.kiddb';
 const kid = { token: '', first: '', initial: '', username: '', cls: '', settings: null, sent: '', busy: false, again: false, status: 'ok', sso: false, vb: false };
 const isKid = () => !!kid.token;
-const kidClassSettings = () => (isKid() ? kid.settings || cleanClassSettings({}) : null);
+/** Einstellungen der Klasse fürs angemeldete Kind – mit seinen eigenen Reihen, wenn die Lehrperson welche eingestellt hat */
+const kidClassSettings = () => {
+  if (!isKid()) return null;
+  const s = kid.settings || cleanClassSettings({}), own = s.kidRows?.[kid.username];
+  return own ? { ...s, reihen: own } : s;
+};
 const kidName = (k = kid) => `${k.first || k.first_name || ''}${(k.initial ?? k.last_initial) ? ` ${k.initial ?? k.last_initial}.` : ''}`;
 const displayUser = (u) => String(u || '').charAt(0).toUpperCase() + String(u || '').slice(1);
 const kidSvgURL = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
@@ -424,7 +429,13 @@ function cleanClassSettings(s) {
   // autoFree = { Benutzername: Zeitpunkt }: automatische Münzensperren, die vorher entstanden sind, hat die Lehrperson aufgehoben
   const autoFree = {};
   if (o.autoFree && typeof o.autoFree === 'object') Object.entries(o.autoFree).slice(0, 200).forEach(([u, t]) => { if (/^[a-z]+[0-9]{2,4}$/.test(u) && Number.isFinite(+t) && +t > 0) autoFree[u] = +t; });
-  return { big, reihen: reihen.length ? reihen : [...reihenFor(big)], ops, choose: o.choose !== false, roundLen, ...(vbSkip.length ? { vbSkip } : {}), ...(lock ? { lock } : {}), ...(Object.keys(kidLock).length ? { kidLock } : {}), ...(Object.keys(autoFree).length ? { autoFree } : {}) };
+  // Pro Kind eigene Reihen zum Üben: kidRows = { Benutzername: [Reihen] } (statt der Reihen der Klasse)
+  // Münzen nur für bestimmte Reihen: coinRows = [Reihen] (ganze Klasse), kidCoins = { Benutzername: [Reihen] } (statt der Klasse)
+  const rowList = (a) => { const r = Array.isArray(a) ? [...new Set(a.map(Number))].filter((x) => reihenFor(big).includes(x)).sort((x, y) => x - y) : []; return r.length ? r : null; };
+  const perKid = (m) => { const out = {}; if (m && typeof m === 'object') Object.entries(m).slice(0, 200).forEach(([u, a]) => { const r = rowList(a); if (r && /^[a-z]+[0-9]{2,4}$/.test(u)) out[u] = r; }); return out; };
+  const kidRows = perKid(o.kidRows), kidCoins = perKid(o.kidCoins), coinRows = rowList(o.coinRows);
+  return { big, reihen: reihen.length ? reihen : [...reihenFor(big)], ops, choose: o.choose !== false, roundLen, ...(vbSkip.length ? { vbSkip } : {}), ...(lock ? { lock } : {}), ...(Object.keys(kidLock).length ? { kidLock } : {}), ...(Object.keys(autoFree).length ? { autoFree } : {}),
+    ...(coinRows ? { coinRows } : {}), ...(Object.keys(kidRows).length ? { kidRows } : {}), ...(Object.keys(kidCoins).length ? { kidCoins } : {}) };
 }
 
 async function loadClasses() {
@@ -1310,8 +1321,106 @@ function classSettingsHTML(c) {
     <div class="seg" role="radiogroup" aria-label="Rechnungen pro Runde">${[10, 15, 20, 30].map((n) => `<button type="button" class="seg-btn" data-action="cls-round" data-n="${n}" aria-pressed="${s.roundLen === n}">${n}</button>`).join('')}</div>
     <p class="hint">Gilt für Trainer und Auswählen. Der Blitztest hat immer 20 Rechnungen.</p>
     <label class="switch"><input type="checkbox" id="cls-choose" ${s.choose ? 'checked' : ''}><span>Kinder dürfen innerhalb dieser Auswahl selbst Reihen und Aufgabenarten wählen<br><small class="muted">Aus: Die Kinder üben immer genau diese Reihen und alle erlaubten Aufgabenarten gemischt.</small></span></label>
+  </div>${classCoinRowsHTML(c)}${classKidRowsHTML(c)}`;
+}
+
+/* ---------- Münzen nur für bestimmte Reihen (ganze Klasse) und eigene Reihen pro Kind ----------
+   coinRows: Münzen gibt es nur für Rechnungen aus diesen Reihen (Üben geht für alle erlaubten Reihen weiter).
+   kidRows / kidCoins: pro Kind statt der Einstellung der Klasse. Das Kind sieht es auf der Startseite. */
+const COIN_EASY = [1, 2, 5, 10, 11, 20]; // wie COIN_EASY_ROWS in coins.js
+/** Reihen, die ein Kind üben darf (eigene Auswahl der Lehrperson oder die Reihen der Klasse) */
+const kidRowsOf = (s, user) => s?.kidRows?.[user] || s?.reihen || [];
+/** Reihen, für die ein Kind Münzen bekommt (eigene Auswahl, sonst die der Klasse) – null: alle Reihen */
+const kidCoinRowsOf = (s, user) => s?.kidCoins?.[user] || s?.coinRows || null;
+/** Vorschlag beim Einschalten: ohne die leichten Reihen (gibt es keine anderen: alle) */
+const hardRowsOf = (rows) => { const h = rows.filter((r) => !COIN_EASY.includes(r)); return h.length ? h : [...rows]; };
+/** «alle», «2, 3, 7» */
+const rowsShort = (rows, big) => (rows.length >= reihenFor(big).length ? 'alle Reihen' : rows.join(', '));
+function rowPickHTML(sel, attrs, big) {
+  return `<div class="reihen mini ${big ? 'big' : ''}" role="group">${reihenFor(big).map((r) => `<button type="button" class="reihe r${((r - 1) % 10) + 1} ${r > 10 ? 'gross' : ''}" ${attrs} data-r="${r}" aria-pressed="${sel.includes(r)}" aria-label="${r}er-Reihe"><b>${r}</b><small>er</small></button>`).join('')}</div>`;
+}
+const krSeg = (attrs, own, label) => `<div class="seg small" role="group" aria-label="${label}">${[['class', 'Wie die Klasse'], ['own', 'Eigene Reihen']].map(([v, t]) => `<button type="button" class="seg-btn" ${attrs} data-v="${v}" aria-pressed="${(v === 'own') === !!own}">${t}</button>`).join('')}</div>`;
+function classCoinRowsHTML(c) {
+  const s = c.settings, cr = s.coinRows, none = cr && !s.reihen.some((r) => cr.includes(r));
+  return `<div class="panel cls-settings cls-coins">
+    <h2>🪙 Münzen für welche Reihen?</h2>
+    <p class="hint">Rechnungen aus anderen Reihen üben die Kinder trotzdem – sie geben dann einfach keine Punkte für Münzen. In den Spielen gibt es nur Münzen, wenn ein Kind ausschliesslich Reihen mit Münzen ausgewählt hat.</p>
+    <div class="seg small" role="group" aria-label="Münzen für">${[['all', 'Alle Reihen'], ['some', 'Nur bestimmte Reihen']].map(([v, t]) => `<button type="button" class="seg-btn" data-action="cls-coin-mode" data-v="${v}" aria-pressed="${(v === 'some') === !!cr}">${t}</button>`).join('')}</div>
+    ${cr ? `${rowPickHTML(cr, 'data-action="cls-coin-row"', s.big)}
+      <div class="quick-pick"><button type="button" class="chip" data-action="cls-coin-hard">Ohne leichte Reihen (${COIN_EASY.filter((r) => reihenFor(s.big).includes(r)).join(', ')})</button></div>
+      <p class="small muted">Münzen gibt es nur für: ${cr.map((r) => `${r}er`).join(', ')}.</p>
+      ${none ? '<p class="kr-warn">⚠️ Für keine der Reihen, die die Klasse übt, gibt es Münzen.</p>' : ''}`
+    : '<p class="small muted">Jede Reihe gibt Münzen (leichte Reihen etwas weniger).</p>'}
   </div>`;
 }
+function classKidRowsHTML(c) {
+  const kids = studentsOf(c.id);
+  if (!kids.length) return '';
+  const s = c.settings, n = kids.filter((k) => s.kidRows?.[k.username] || s.kidCoins?.[k.username]).length;
+  return `<div class="panel cls-settings kr-panel">
+    <h2>👤 Einzelne Kinder</h2>
+    <p class="hint">Für ein Kind eigene Reihen einstellen: welche es üben darf und für welche es Münzen gibt. Das gilt dann für dieses Kind statt der Einstellung der Klasse.${n ? ` <b>${n} ${n === 1 ? 'Kind hat' : 'Kinder haben'} eigene Reihen.</b>` : ''}</p>
+    <ul class="kr-list">${kids.map((k) => kidRowsItemHTML(c, k)).join('')}</ul>
+  </div>`;
+}
+function kidRowsItemHTML(c, k) {
+  const s = c.settings, u = k.username, own = s.kidRows?.[u], oc = s.kidCoins?.[u];
+  const rows = kidRowsOf(s, u), coins = kidCoinRowsOf(s, u);
+  const none = coins && !rows.some((r) => coins.includes(r));
+  const a = `data-kid="${esc(u)}"`;
+  return `<li class="kr-kid ${own || oc ? 'own' : ''}"><details data-kr="${esc(u)}" ${klass.krOpen?.has(u) ? 'open' : ''}>
+    <summary><span class="gl-kid-name">${esc(kidName(k))}</span><span class="kr-sum">
+      <span class="kr-chip ${own ? 'on' : ''}">Übt: ${own ? esc(rowsShort(own, s.big)) : 'wie Klasse'}</span>
+      <span class="kr-chip ${oc ? 'on' : ''}">🪙 ${oc ? esc(rowsShort(oc, s.big)) : s.coinRows ? 'wie Klasse' : 'alle Reihen'}</span>
+      ${none ? '<span class="kr-chip bad">⚠️ keine Münzen</span>' : ''}</span></summary>
+    <div class="kr-body">
+      <div class="field"><span class="label">Darf üben</span>${krSeg(`data-action="kr-rows" ${a}`, own, 'Reihen zum Üben')}
+        ${own ? rowPickHTML(own, `data-action="kr-row" ${a}`, s.big) : `<small class="muted">Reihen der Klasse: ${esc(rowsShort(s.reihen, s.big))}</small>`}</div>
+      <div class="field"><span class="label">Münzen gibt es für</span>${krSeg(`data-action="kr-coins" ${a}`, oc, 'Reihen mit Münzen')}
+        ${oc ? `${rowPickHTML(oc, `data-action="kr-coin-row" ${a}`, s.big)}<div class="quick-pick"><button type="button" class="chip" data-action="kr-coin-hard" ${a}>Ohne leichte Reihen</button><button type="button" class="chip" data-action="kr-coin-same" ${a}>Wie «Darf üben»</button></div>`
+          : `<small class="muted">Wie die Klasse: ${s.coinRows ? esc(s.coinRows.map((r) => `${r}er`).join(', ')) : 'alle Reihen'}</small>`}</div>
+      ${none ? `<p class="kr-warn">⚠️ Für keine Reihe, die ${esc(k.first_name || 'das Kind')} üben darf, gibt es Münzen.</p>` : ''}
+    </div></details></li>`;
+}
+/** Reihen in der Liste antippen: an/aus, mindestens eine bleibt */
+const rowToggle = (list, r) => { const set = new Set(list); if (set.has(r)) { if (set.size > 1) set.delete(r); } else set.add(r); return [...set].sort((x, y) => x - y); };
+/** Nach dem Wechsel kleines/grosses Einmaleins: Reihen, die es nicht mehr gibt, aus den Zusatz-Einstellungen nehmen */
+function tidyRowSettings(s) {
+  const ok = (a) => { const r = (a || []).filter((x) => reihenFor(s.big).includes(x)); return r.length ? r : null; };
+  if (s.coinRows) { const r = ok(s.coinRows); if (r) s.coinRows = r; else delete s.coinRows; }
+  ['kidRows', 'kidCoins'].forEach((k) => {
+    if (!s[k]) return;
+    Object.keys(s[k]).forEach((u) => { const r = ok(s[k][u]); if (r) s[k][u] = r; else delete s[k][u]; });
+    if (!Object.keys(s[k]).length) delete s[k];
+  });
+}
+function coinRowAction(kind, el) {
+  const c = currentClass();
+  if (!c) return;
+  if (!classMay(c, 'settings')) { toast(PERM_ONLY, 'bad'); return; }
+  const s = c.settings, u = el.dataset.kid, r = +el.dataset.r;
+  const kidMap = (k) => (s[k] = s[k] || {});
+  if (kind === 'coin-mode') { if (el.dataset.v === 'some') s.coinRows = s.coinRows || hardRowsOf(s.reihen); else delete s.coinRows; }
+  else if (kind === 'coin-row') s.coinRows = rowToggle(s.coinRows || [], r);
+  else if (kind === 'coin-hard') s.coinRows = hardRowsOf(reihenFor(s.big));
+  else if (kind === 'kid-rows') { if (el.dataset.v === 'own') kidMap('kidRows')[u] = s.kidRows?.[u] || [...s.reihen]; else if (s.kidRows) delete s.kidRows[u]; }
+  else if (kind === 'kid-row') kidMap('kidRows')[u] = rowToggle(s.kidRows?.[u] || s.reihen, r);
+  else if (kind === 'kid-coins') { if (el.dataset.v === 'own') kidMap('kidCoins')[u] = s.kidCoins?.[u] || hardRowsOf(kidRowsOf(s, u)); else if (s.kidCoins) delete s.kidCoins[u]; }
+  else if (kind === 'kid-coin-row') kidMap('kidCoins')[u] = rowToggle(s.kidCoins?.[u] || kidCoinRowsOf(s, u) || kidRowsOf(s, u), r);
+  else if (kind === 'kid-coin-hard') kidMap('kidCoins')[u] = hardRowsOf(reihenFor(s.big));
+  else if (kind === 'kid-coin-same') kidMap('kidCoins')[u] = [...kidRowsOf(s, u)];
+  tidyRowSettings(s);
+  if (u) (klass.krOpen = klass.krOpen || new Set()).add(u);
+  saveClassSettingsSoon(c);
+  render();
+}
+// offene Kinder bleiben offen, wenn die Ansicht neu gezeichnet wird
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!(d instanceof HTMLDetailsElement) || !d.dataset.kr) return;
+  klass.krOpen = klass.krOpen || new Set();
+  if (d.open) klass.krOpen.add(d.dataset.kr); else klass.krOpen.delete(d.dataset.kr);
+}, true);
 let clsSaveT = null;
 function saveClassSettingsSoon(c, quiet = false) {
   clearTimeout(clsSaveT);
@@ -1338,6 +1447,7 @@ function classSettingAction(kind, el) {
   } else if (kind === 'size') {
     s.big = el.dataset.big === 'true';
     s.reihen = s.big ? [...REIHEN_GROSS] : (s.reihen.filter((r) => r <= 10).length ? s.reihen.filter((r) => r <= 10) : [...REIHEN_KLEIN]);
+    tidyRowSettings(s);
   } else if (kind === 'round') {
     s.roundLen = +el.dataset.n;
   } else if (kind === 'op') {
@@ -2114,7 +2224,7 @@ function previewKidSheet(id, scroll = true) {
   klass.sheetKid = id;
   const { who, prog } = kidSheetData(c, st);
   kidSheetDoc = new SheetDoc();
-  addSheetFor(kidSheetDoc, who, prog, c.settings.reihen, sheetOpts(), true);
+  addSheetFor(kidSheetDoc, who, prog, kidRowsOf(c.settings, st.username), sheetOpts(), true);
   const box = $('#sheet-prev');
   if (!box) return;
   box.innerHTML = `${pageToSVG(kidSheetDoc.pages[0])}
@@ -2134,7 +2244,7 @@ function downloadAllSheets() {
   const kids = studentsOf(c?.id);
   if (!kids.length) return;
   const doc = new SheetDoc();
-  kids.forEach((st, i) => { const { who, prog } = kidSheetData(c, st); addSheetFor(doc, who, prog, c.settings.reihen, sheetOpts(), i === 0); });
+  kids.forEach((st, i) => { const { who, prog } = kidSheetData(c, st); addSheetFor(doc, who, prog, kidRowsOf(c.settings, st.username), sheetOpts(), i === 0); });
   downloadBlob(docToPDF(doc), `Teilmal-Blaetter-${fileSafe(c.name)}.pdf`);
   toast(`${kids.length} Blätter heruntergeladen.`);
 }
@@ -2161,6 +2271,15 @@ const classActions = {
   'cls-op': (el) => classSettingAction('op', el),
   'cls-size': (el) => classSettingAction('size', el),
   'cls-round': (el) => classSettingAction('round', el),
+  'cls-coin-mode': (el) => coinRowAction('coin-mode', el),
+  'cls-coin-row': (el) => coinRowAction('coin-row', el),
+  'cls-coin-hard': (el) => coinRowAction('coin-hard', el),
+  'kr-rows': (el) => coinRowAction('kid-rows', el),
+  'kr-row': (el) => coinRowAction('kid-row', el),
+  'kr-coins': (el) => coinRowAction('kid-coins', el),
+  'kr-coin-row': (el) => coinRowAction('kid-coin-row', el),
+  'kr-coin-hard': (el) => coinRowAction('kid-coin-hard', el),
+  'kr-coin-same': (el) => coinRowAction('kid-coin-same', el),
   'glock-class': (el) => glockClass(el.dataset.v, null, el.dataset.cls),
   'glock-class-game': (el) => glockClass('some', el.dataset.game, el.dataset.cls),
   'glock-kid': (el) => glockKid(el.dataset.kid, el.dataset.v, null, el.dataset.cls),

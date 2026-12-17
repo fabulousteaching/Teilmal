@@ -19,6 +19,9 @@
  *    schwierigere Reihe dazunimmt, um der Sperre auszuweichen, übt dann auch wirklich diese.
  *    Üben und Spielen geht ganz normal weiter. Die Sperre hebt sich nach 24 Stunden von selbst auf; die Lehrperson kann
  *    sie in der Übersicht auch früher aufheben.
+ *  - Münzen nur für bestimmte Reihen (Lehrperson: Klasse → Reihen, für die ganze Klasse oder pro Kind): Rechnungen aus
+ *    anderen Reihen geben keine Punkte (auch kein Rundenbonus, keine Treppe) und zählen nicht für die Münzensperre.
+ *    In den Spielen gibt es nur Münzen, wenn alle ausgewählten Reihen Münzen geben (avatarToolLock, solange ein Spiel offen ist).
  * Lehrpersonen spielen gratis (zum Ausprobieren).
  */
 'use strict';
@@ -45,6 +48,37 @@ function taskRows(t, rows = coinRows()) {
   const r = [...new Set([t.a, t.b])].filter((x) => rows.includes(x));
   return r.length ? r : [t.b];
 }
+/* ---------------- Münzen nur für bestimmte Reihen (von der Lehrperson eingestellt) ---------------- */
+/** Für welche Reihen gibt es Münzen? null = für alle */
+function coinRowsAllowed() {
+  if (gamesFree() || typeof isKid !== 'function' || !isKid() || typeof kidCoinRowsOf !== 'function') return null;
+  const R = kidCoinRowsOf(kid.settings, kid.username);
+  return R && !reihenFor(practiceSettings().big).every((r) => R.includes(r)) ? R : null;
+}
+const coinRowOk = (r) => { const R = coinRowsAllowed(); return !R || R.includes(r); };
+/** Gibt diese Rechnung Münzen? (gehört sie zu einer Reihe mit Münzen – unter den Reihen, die gerade geübt werden) */
+const coinTaskOk = (t) => !t || taskRows(t).some(coinRowOk);
+/** Richtige Antwort ohne Münzen, weil die Reihe keine gibt: einmal pro Übung Bescheid geben. Liefert 0 (Punkte). */
+let coinRowWarned = null;
+function coinRowMiss(t) {
+  const R = coinRowsAllowed();
+  if (R && t && coinRowWarned !== ex.t0) {
+    coinRowWarned = ex.t0;
+    const mine = practiceSettings().reihen.filter((r) => R.includes(r));
+    toast(`🪙 Für die ${rowsTxt(taskRows(t))} gibt es bei dir keine Münzen${mine.length ? ` – nur für die ${rowsTxt(mine)}` : ''}. Üben lohnt sich trotzdem!`);
+  }
+  return 0;
+}
+/** In den Spielen: Münzen nur, wenn alle ausgewählten Reihen welche geben. Sonst der Grund (Text), sonst null. */
+function gameCoinBlockText(gate = false) {
+  if (!gate && (typeof ui !== 'object' || ui.view !== 'game')) return null;
+  const R = coinRowsAllowed();
+  if (!R) return null;
+  const rows = practiceSettings().reihen, off = rows.filter((r) => !R.includes(r)), mine = rows.filter((r) => R.includes(r));
+  if (!off.length) return null;
+  return mine.length ? `In den Spielen gibt es nur Münzen, wenn du nur Reihen mit Münzen auswählst (${R.map((r) => `${r}er`).join(', ')}). Gerade ist auch die ${rowsTxt(off)} dabei.`
+    : `Für die ${rowsTxt(off)} gibt es bei dir keine Münzen – darum auch nicht in den Spielen.`;
+}
 /** Hat das Kind die Reihen selbst ausgewählt? (Nicht, wenn die Lehrperson sie fest vorgibt oder Teilmal sie nach dem
  *  Lernstand ausgewählt hat – ausser auf der Reihen-Treppe, dort wählt das Kind die Reihe immer selbst.) */
 function kidChoseRows() {
@@ -60,8 +94,13 @@ function easyShare(t) {
 }
 /** Rundenbonus: so viel kleiner, wie die Runde aus leichten Rechnungen besteht (pool: alle Rechnungen der Runde) */
 function roundBonus(b, pool = null) {
-  if (!b || gamesFree() || !kidChoseRows()) return b;
-  const share = pool?.length ? pool.reduce((s, t) => s + easyShare(t), 0) / pool.length : Math.max(...coinRows().map((r) => EASY_PTS[r] ?? 1));
+  if (!b || gamesFree()) return b;
+  const R = coinRowsAllowed(), chose = kidChoseRows();
+  if (!R && !chose) return b;
+  // nur Rechnungen aus Reihen mit Münzen zählen (Lehrperson), leichte Reihen weniger (wenn das Kind selbst ausgewählt hat)
+  const per = (t) => (coinTaskOk(t) ? easyShare(t) : 0);
+  const share = pool?.length ? pool.reduce((s, t) => s + per(t), 0) / pool.length
+    : Math.max(...coinRows().map((r) => (!coinRowOk(r) ? 0 : chose ? EASY_PTS[r] ?? 1 : 1)));
   return Math.round(b * share * 4) / 4;
 }
 /** Ab wann hat die Lehrperson die automatischen Sperren dieses Kindes aufgehoben? (Klasseneinstellung autoFree) */
@@ -89,7 +128,7 @@ function autoLockTidy(prog = db.prog) {
  * Gibt die Lehrperson die Reihen fest vor oder hat Teilmal sie ausgewählt, zählt es nicht (ausser auf der Reihen-Treppe).
  */
 function coinNoteAnswer(t) {
-  if (gamesFree() || !t || !kidChoseRows()) return;
+  if (gamesFree() || !t || !kidChoseRows() || !coinTaskOk(t)) return; // Reihen ohne Münzen (Lehrperson) zählen nicht
   const p = db.prog, now = Date.now(), tr = taskRows(t);
   autoLockTidy(p);
   if (autoLock(p)) return; // schon gesperrt: nicht weiterzählen
@@ -123,8 +162,12 @@ function coinLockAvatarUI() {
 /** Für das gemeinsame Münzkonto (js/avatar.js): Solange die automatische Sperre läuft, gibt es auch in den Spielen
  *  keine Münzen (Labyrinth-Schatz, Kristalle im Welten-Lauf, Punkt fürs fertige Spiel). */
 function avatarToolLock() {
-  const A = typeof isKid === 'function' && isKid() ? autoLock() : null;
-  return A ? { at: A.at, until: new Date(A.until).toISOString(), auto: true, text: coinLockText({ auto: true, ...A }) } : null;
+  if (typeof isKid !== 'function' || !isKid()) return null;
+  const A = autoLock();
+  if (A) return { at: A.at, until: new Date(A.until).toISOString(), auto: true, text: coinLockText({ auto: true, ...A }) };
+  // im Spiel mit Reihen ohne Münzen (Lehrperson): keine Münzen in diesem Spiel
+  const g = gameCoinBlockText();
+  return g ? { at: 'reihen', rows: true, text: g } : null;
 }
 /** Münzensperre der Lehrperson (aus dem gemeinsamen Münzkonto, js/avatar.js) */
 const teacherCoinLock = () => (typeof isKid === 'function' && isKid() && typeof avTeacherLock === 'function' ? avTeacherLock() : null);
@@ -152,6 +195,7 @@ const coinThreshold = () => Math.round(12 + 8 * masteryNow());
 /** Punkte für eine Antwort in einer Übung. before: Stand der Rechnung vor der Antwort, t: die Rechnung */
 function pointsFor(before, ms, ok, factor = 1, t = null) {
   if (!ok) return 0;
+  if (!coinTaskOk(t)) return coinRowMiss(t); // Reihe ohne Münzen (Lehrperson)
   const lv = levelOf(before), hard = lv === 'weak' || lv === 'shaky';
   const easy = easyShare(t);
   if (easy < 1 && !hard) return easy * factor; // leichte Reihe, sitzt schon: wenig Punkte, kein Extra fürs Tempo
@@ -170,13 +214,16 @@ const STAIR_PTS = { 1: 0.1, 10: 0.1, 2: 0.2, 5: 0.2, 11: 0.2, 20: 0.2 }; // alle
 const stairPoints = (b) => STAIR_PTS[b] ?? 0.4;
 /** Rundenbonus der Treppe: schwierige Reihen 2 (alles richtig) bzw. 1 (ab 80 %), leichte 1 (alles richtig), 1er/10er keiner */
 function stairBonus(b, acc) {
+  if (!coinRowOk(b)) return 0;
   const per = stairPoints(b);
   if (per <= 0.1) return 0;
   if (per <= 0.2) return acc >= 1 ? 1 : 0;
   return acc >= 1 ? 2 : acc >= 0.8 ? 1 : 0;
 }
 /** Punkte einer ganzen fehlerfreien Treppe (für den Hinweis vor dem Start) */
-const stairFull = (b) => Math.round(stairPoints(b) * 20 + stairBonus(b, 1));
+const stairFull = (b) => (coinRowOk(b) ? Math.round(stairPoints(b) * 20 + stairBonus(b, 1)) : 0);
+/** Punkte für eine Stufe der Treppe (Reihe ohne Münzen: keine) */
+const stairPointsFor = (t, b) => (coinTaskOk(t) ? stairPoints(b) : coinRowMiss(t));
 
 /** Punkte gutschreiben; liefert die Zahl neuer Münzen */
 function earnPoints(pts, from = null) {
@@ -263,6 +310,8 @@ function exCoinHTML() {
   if (gamesFree()) return '<span id="ex-coin" hidden></span>';
   const L = coinLock();
   if (L.locked) return `<span class="ex-coin locked" id="ex-coin" title="${esc(coinLockText(L))}">🔒${COIN_SVG}<b>${playCoins()}</b><small>${L.teacher ? 'keine Münzen' : `bis ${untilTxt(L.until, true)}`}</small></span>`;
+  const R = coinRowsAllowed();
+  if (R && !coinRows().some((r) => R.includes(r))) return `<span class="ex-coin locked" id="ex-coin" title="Für ${esc(rowsTxt(coinRows()))} gibt es bei dir keine Münzen.">${COIN_SVG}<b>${playCoins()}</b><small>keine Münzen</small></span>`;
   if (kidWallet() && typeof avatarCapped === 'function' && avatarCapped()) return `<span class="ex-coin locked" id="ex-coin" title="Für heute hast du in Teilmal alle Münzen gesammelt. Morgen gibt es neue!">${COIN_SVG}<b>${playCoins()}</b><small>heute voll</small></span>`;
   const c = coinsOf(), th = coinThreshold();
   return `<span class="ex-coin" id="ex-coin" title="Noch ${Math.max(0, Math.ceil((th - c.p) * 10) / 10)} Punkte bis zur nächsten Münze">${COIN_SVG}<b>${playCoins()}</b><i class="coin-prog"><i style="width:${Math.min(100, (c.p / th) * 100)}%"></i></i></span>`;
@@ -306,6 +355,7 @@ function openCoinsInfo() {
       <li><b>Reihen-Treppe gibt weniger:</b> Der Reihe nach rechnen ist leichter. Eine fehlerfreie Treppe bringt 10 Punkte, mit der 2er-, 5er-, 11er- oder 20er-Reihe 5 Punkte, mit der 1er- oder 10er-Reihe nur 2.</li>
       <li><b>Eine Münze = ${th} Punkte.</b> Je sicherer du schon rechnest, desto mehr Punkte braucht eine Münze.</li>
       <li><b>Leichte Reihen geben weniger:</b> Rechnungen aus der 1er-, 2er-, 5er-, 10er-, 11er- oder 20er-Reihe, die du schon kannst, geben nur ½ Punkt (1er und 10er ¼). Was dir noch Mühe macht, zählt voll.</li>
+      ${(() => { const R = coinRowsAllowed(); return R ? `<li><b>Münzen nur für bestimmte Reihen:</b> Deine Lehrperson hat eingestellt, dass es bei dir nur für die ${esc(rowsTxt(R))} Münzen gibt – auch in den Spielen.</li>` : ''; })()}
       <li><b>Keine Münzen fürs «Leichte-Reihen-Sammeln»:</b> Wer ganz oft hintereinander nur Rechnungen aus leichten Reihen übt, bekommt 24 Stunden lang gar keine Münzen – auch nicht in den Spielen. Üben und spielen geht trotzdem.</li>
       <li><b>Ein Spiel kostet ${GAME_COST} Münze.</b></li>
     </ul>

@@ -302,7 +302,8 @@ function renderReihenStart() {
       <h2>Welche Reihe?</h2>
       <div class="reihen">${ps.reihen.map((r) => `<button type="button" class="reihe r${r}" data-action="reihe-pick" data-r="${r}" aria-pressed="${ex.reihe === r}"><b>${r}</b><small>er</small></button>`).join('')}</div>
       <p class="hint">Vorgeschlagen ist die Reihe, die dir am meisten Mühe macht. Zuerst gehst du die Treppe hinauf (1 ${SIGN()} ${ex.reihe}, 2 ${SIGN()} ${ex.reihe} …), dann wieder hinunter (10 ${SIGN()} ${ex.reihe}, 9 ${SIGN()} ${ex.reihe} …). Für jede Stufe hast du 3 Versuche.</p>
-      ${typeof stairFull === 'function' && !gamesFree() ? `<p class="stair-coin-note">${COIN_SVG}<span>Der Reihe nach rechnen ist leichter – darum gibt es auf der Treppe weniger Punkte als im Trainer. Ganz ohne Fehler: <b>${stairFull(ex.reihe)} Punkte</b> mit der ${ex.reihe}er-Reihe.${stairPoints(ex.reihe) < 0.4 ? ' Schwierigere Reihen bringen mehr.' : ''}</span></p>` : ''}
+      ${typeof stairFull === 'function' && !gamesFree() && !coinRowOk(ex.reihe) ? `<p class="stair-coin-note">${COIN_SVG}<span>Für die ${ex.reihe}er-Reihe gibt es bei dir keine Münzen. Üben lohnt sich trotzdem!</span></p>` : ''}
+      ${typeof stairFull === 'function' && !gamesFree() && coinRowOk(ex.reihe) ? `<p class="stair-coin-note">${COIN_SVG}<span>Der Reihe nach rechnen ist leichter – darum gibt es auf der Treppe weniger Punkte als im Trainer. Ganz ohne Fehler: <b>${stairFull(ex.reihe)} Punkte</b> mit der ${ex.reihe}er-Reihe.${stairPoints(ex.reihe) < 0.4 ? ' Schwierigere Reihen bringen mehr.' : ''}</span></p>` : ''}
       ${(() => { if (typeof coinLock !== 'function') return ''; const L = coinLock(); return L.locked ? `<p class="coin-lock-note">🔒 ${esc(coinLockText(L))}</p>` : ''; })()}
       <button class="btn primary big" data-action="reihe-go">${icon('play')} Los</button>
     </div>
@@ -363,7 +364,7 @@ function reiheAnswer(v) {
   const st = $(`.stair[data-a="${t.a}"]`);
   const card = $('#tcard');
   if (ok) {
-    if (first) { ex.right++; earnPoints(stairPoints(ex.reihe), card); }
+    if (first) { ex.right++; earnPoints(stairPointsFor(t, ex.reihe), card); }
     sfx.jump();
     pad.active = false;
     card?.classList.add('good');
